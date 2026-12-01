@@ -1,0 +1,153 @@
+{
+ "params": {
+  "language": "auto"
+ },
+ "result": {
+  "language": "ar"
+ },
+ "transcription": [
+  {
+   "timestamps": {
+    "from": "x",
+    "to": "y"
+   },
+   "offsets": {
+    "from": 0,
+    "to": 420
+   },
+   "text": " مرحبا"
+  },
+  {
+   "timestamps": {
+    "from": "x",
+    "to": "y"
+   },
+   "offsets": {
+    "from": 420,
+    "to": 600
+   },
+   "text": " يا"
+  },
+  {
+   "timestamps": {
+    "from": "x",
+    "to": "y"
+   },
+   "offsets": {
+    "from": 600,
+    "to": 1000
+   },
+   "text": " جماعة"
+  },
+  {
+   "timestamps": {
+    "from": "x",
+    "to": "y"
+   },
+   "offsets": {
+    "from": 1000,
+    "to": 1010
+   },
+   "text": "،"
+  },
+  {
+   "timestamps": {
+    "from": "x",
+    "to": "y"
+   },
+   "offsets": {
+    "from": 1200,
+    "to": 1500
+   },
+   "text": " today"
+  },
+  {
+   "timestamps": {
+    "from": "x",
+    "to": "y"
+   },
+   "offsets": {
+    "from": 1500,
+    "to": 1700
+   },
+   "text": " we"
+  },
+  {
+   "timestamps": {
+    "from": "x",
+    "to": "y"
+   },
+   "offsets": {
+    "from": 1700,
+    "to": 1900
+   },
+   "text": " talk"
+  },
+  {
+   "timestamps": {
+    "from": "x",
+    "to": "y"
+   },
+   "offsets": {
+    "from": 1900,
+    "to": 2200
+   },
+   "text": " about"
+  },
+  {
+   "timestamps": {
+    "from": "x",
+    "to": "y"
+   },
+   "offsets": {
+    "from": 2200,
+    "to": 2400
+   },
+   "text": " الـ"
+  },
+  {
+   "timestamps": {
+    "from": "x",
+    "to": "y"
+   },
+   "offsets": {
+    "from": 2400,
+    "to": 2900
+   },
+   "text": " project"
+  },
+  {
+   "timestamps": {
+    "from": "x",
+    "to": "y"
+   },
+   "offsets": {
+    "from": 2900,
+    "to": 2950
+   },
+   "text": "؟"
+  },
+  {
+   "timestamps": {
+    "from": "x",
+    "to": "y"
+   },
+   "offsets": {
+    "from": 3000,
+    "to": 4000
+   },
+   "text": " [BLANK_AUDIO]"
+  },
+  {
+   "timestamps": {
+    "from": "x",
+    "to": "y"
+   },
+   "offsets": {
+    "from": 4000,
+    "to": 4500
+   },
+   "text": " end�"
+  }
+ ]
+}
