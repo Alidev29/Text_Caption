@@ -1,0 +1,74 @@
+name: compare
+
+# Builds the comparison zip the owner runs on their own laptop.
+on:
+  push:
+  workflow_dispatch:
+
+env:
+  WHISPER_TAG: v1.9.6
+  WHISPER_COMMIT: 96ec4d9823e9d0211944172da35f9f29134af990
+
+jobs:
+  dialect-model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Pick the Gulf/Saudi model
+        id: pick
+        run: |
+          choice=$(python scripts/pick_dialect_model.py)
+          echo "chosen: $choice"
+          echo "choice=$choice" >> "$GITHUB_OUTPUT"
+          echo "key=$(echo "$choice" | tr ' /' '__')" >> "$GITHUB_OUTPUT"
+
+      - name: Reuse an earlier conversion of the same model and commit
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: dialect-model
+          key: dialect-${{ steps.pick.outputs.key }}-${{ env.WHISPER_COMMIT }}
+
+      - name: No usable model
+        if: steps.pick.outputs.choice == 'NONE'
+        run: |
+          mkdir -p dialect-model
+          echo "No Gulf/Saudi Whisper model with a commercial-use licence and original weights was found." > dialect-model/NONE.txt
+
+      - name: Convert to whisper.cpp format and quantize to 8 bits
+        if: steps.pick.outputs.choice != 'NONE' && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          read model_id commit <<< "${{ steps.pick.outputs.choice }}"
+          python -m pip install -q --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install -q transformers numpy huggingface_hub
+          python -c "from huggingface_hub import snapshot_download as d; d('$model_id', revision='$commit', local_dir='hf-model')"
+          git clone -q --depth 1 --branch v20240930 https://github.com/openai/whisper openai-whisper
+          git clone -q --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp wcpp
+          test "$(git -C wcpp rev-parse HEAD)" = "$WHISPER_COMMIT"
+          mkdir -p converted dialect-model
+          python wcpp/models/convert-h5-to-ggml.py hf-model openai-whisper converted
+          cmake -S wcpp -B wcpp/build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DWHISPER_BUILD_TESTS=OFF
+          cmake --build wcpp/build -j 4 --target whisper-quantize
+          wcpp/build/bin/whisper-quantize converted/ggml-model.bin dialect-model/ggml-dialect-q8_0.bin q8_0
+          licence=$(python -c "import json,urllib.request as u; print(json.load(u.urlopen('https://huggingface.co/api/models/$model_id'))['cardData']['license'])")
+          printf 'model: https://huggingface.co/%s\ncommit: %s\nlicence: %s\nconverted with whisper.cpp %s (convert-h5-to-ggml.py), quantized q8_0\n' \
+            "$model_id" "$commit" "$licence" "$WHISPER_TAG" > dialect-model/SOURCE.txt
+          cp hf-model/LICENSE* dialect-model/ 2>/dev/null || true
+
+      - name: Show the result
+        run: |
+          ls -la dialect-model
+          cat dialect-model/*.txt
+          sha256sum dialect-model/*.bin 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dialect-model
+          path: dialect-model
+          retention-days: 7
