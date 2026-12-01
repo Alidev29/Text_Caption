@@ -1,0 +1,77 @@
+name: tests
+
+# Every push: unit tests, then real whisper.cpp runs (CPU on Linux, and its Vulkan
+# path on Mesa's software GPU "lavapipe", since CI machines have no graphics chip).
+on:
+  push:
+  workflow_dispatch:
+
+env:
+  WHISPER_TAG: v1.9.6
+  WHISPER_COMMIT: 96ec4d9823e9d0211944172da35f9f29134af990
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Unit tests
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          python -m pip install -e ".[test]"
+          python -m pytest -q
+
+      - name: Pins (current Hugging Face commits and file hashes, for scripts/fetch.py)
+        run: python scripts/fetch.py --pins cache-pins
+
+      - name: Build whisper-cli (CPU)
+        run: |
+          git clone -q --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp wcpp
+          test "$(git -C wcpp rev-parse HEAD)" = "$WHISPER_COMMIT"
+          cmake -S wcpp -B wcpp/build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DWHISPER_BUILD_TESTS=OFF
+          cmake --build wcpp/build -j 4 --target whisper-cli
+
+      - name: Real transcription tests
+        run: |
+          echo "TEXTCAPTION_WHISPER_CLI=$PWD/wcpp/build/bin/whisper-cli" >> "$GITHUB_ENV"
+          echo "TEXTCAPTION_MODEL=$(python scripts/fetch.py tiny cache)" >> "$GITHUB_ENV"
+          echo "TEXTCAPTION_VAD=$(python scripts/fetch.py vad cache)" >> "$GITHUB_ENV"
+          echo "TEXTCAPTION_SAMPLE=$(python scripts/fetch.py sample cache)" >> "$GITHUB_ENV"
+      - run: python -m pytest -q -o addopts="" -m whisper -rP
+
+  vulkan-lavapipe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build whisper-cli with Vulkan as a loadable backend (same flags as Windows)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libvulkan-dev glslc mesa-vulkan-drivers vulkan-tools
+          python -m pip install -e .
+          git clone -q --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp wcpp
+          test "$(git -C wcpp rev-parse HEAD)" = "$WHISPER_COMMIT"
+          cmake -S wcpp -B wcpp/build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DWHISPER_BUILD_TESTS=OFF \
+            -DGGML_VULKAN=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DBUILD_SHARED_LIBS=ON
+          cmake --build wcpp/build -j 4 --target whisper-cli
+          ls wcpp/build/bin
+          vulkaninfo --summary || true
+
+      - name: Graphics run is detected as gpu, -ng run as cpu
+        run: |
+          set -o pipefail
+          tiny=$(python scripts/fetch.py tiny cache); vad=$(python scripts/fetch.py vad cache); wav=$(python scripts/fetch.py sample cache)
+          wcpp/build/bin/whisper-cli -m "$tiny" -f "$wav" -l auto -oj -of gpu -ml 1 -sow -np --vad -vm "$vad" > gpu.log 2>&1 || { cat gpu.log; exit 1; }
+          cat gpu.log
+          python -c "import sys; from textcaption.whisper import device_from_log as d; sys.exit(d(open('gpu.log').read()) != 'gpu')"
+          wcpp/build/bin/whisper-cli -m "$tiny" -f "$wav" -l auto -oj -of cpu -ml 1 -sow -np --vad -vm "$vad" -ng > cpu.log 2>&1 || { cat cpu.log; exit 1; }
+          cat cpu.log
+          python -c "import sys; from textcaption.whisper import device_from_log as d; sys.exit(d(open('cpu.log').read()) != 'cpu')"

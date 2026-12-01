@@ -1,0 +1,95 @@
+"""Pinned downloads: every file is fixed by URL (with a commit or tag) and SHA-256.
+
+    python scripts/fetch.py NAME DIR     download NAME into DIR (checked), print its path
+    python scripts/fetch.py --pins DIR   CI helper: print current Hugging Face commits and hashes
+"""
+
+import hashlib
+import json
+import sys
+import urllib.request
+from pathlib import Path
+
+# whisper.cpp release used everywhere (tag and the commit it points to).
+WHISPER_TAG = "v1.9.6"
+WHISPER_COMMIT = "96ec4d9823e9d0211944172da35f9f29134af990"
+
+# Hugging Face files are pinned to a repo commit, never to "main".
+HF_WHISPER_COMMIT = ""   # ggerganov/whisper.cpp (filled from `--pins`)
+HF_VAD_COMMIT = ""       # ggml-org/whisper-vad
+
+FILES = {
+    # Main model: Whisper large-v3-turbo, 8-bit (MIT).
+    "turbo": (f"https://huggingface.co/ggerganov/whisper.cpp/resolve/{HF_WHISPER_COMMIT}/ggml-large-v3-turbo-q8_0.bin", ""),
+    # Small multilingual model, only for CI tests.
+    "tiny": (f"https://huggingface.co/ggerganov/whisper.cpp/resolve/{HF_WHISPER_COMMIT}/ggml-tiny.bin", ""),
+    # Silero voice detection for whisper.cpp (MIT).
+    "vad": (f"https://huggingface.co/ggml-org/whisper-vad/resolve/{HF_VAD_COMMIT}/ggml-silero-v5.1.2.bin", ""),
+    # 11 s of public-domain speech (J. F. Kennedy, 1961), 16 kHz mono.
+    "sample": (f"https://raw.githubusercontent.com/ggml-org/whisper.cpp/{WHISPER_TAG}/samples/jfk.wav",
+               "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e"),
+}
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _download(url: str, dest: Path) -> None:
+    with urllib.request.urlopen(url, timeout=120) as r, open(dest, "wb") as f:
+        while block := r.read(1 << 20):
+            f.write(block)
+
+
+def fetch_pinned(url: str, expected: str, cache: Path) -> Path:
+    """Download url into cache once; refuse it unless its SHA-256 matches.
+
+    An empty expected hash downloads, prints the real hash and stops: nothing unpinned is used.
+    """
+    cache.mkdir(parents=True, exist_ok=True)
+    dest = cache / url.rsplit("/", 1)[-1]
+    if not dest.exists():
+        part = dest.with_name(dest.name + ".part")
+        _download(url, part)
+        part.replace(dest)
+    actual = sha256(dest)
+    if not expected:
+        raise SystemExit(f"not pinned yet: {url}\n  sha256 = {actual}")
+    if actual != expected:
+        dest.unlink()
+        raise SystemExit(f"checksum mismatch for {dest.name}: refusing to use it")
+    return dest
+
+
+def _print_pins(cache: Path) -> None:
+    """Print the current commit of each Hugging Face repo and the SHA-256 of each file there."""
+    commits = {}
+    for repo in ("ggerganov/whisper.cpp", "ggml-org/whisper-vad"):
+        with urllib.request.urlopen(f"https://huggingface.co/api/models/{repo}", timeout=60) as r:
+            commits[repo] = json.load(r)["sha"]
+        print(f"{repo} commit {commits[repo]}")
+    for name, (url, _) in FILES.items():
+        for repo, commit in commits.items():
+            url = url.replace(f"{repo}/resolve//", f"{repo}/resolve/{commit}/")
+        dest = cache / url.rsplit("/", 1)[-1]
+        if not dest.exists():
+            _download(url, dest)
+        print(f"{name} sha256 {sha256(dest)}  {url}")
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["--pins"]:
+        _print_pins(Path(argv[1]))
+        return 0
+    name, folder = argv
+    url, expected = FILES[name]
+    print(fetch_pinned(url, expected, Path(folder)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
