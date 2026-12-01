@@ -55,7 +55,7 @@ jobs:
 
       - name: Build whisper-cli with Vulkan as a loadable backend (same flags as Windows)
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q libvulkan-dev glslc mesa-vulkan-drivers vulkan-tools
+          sudo apt-get update -q && sudo apt-get install -y -q libvulkan-dev glslc spirv-headers mesa-vulkan-drivers vulkan-tools
           python -m pip install -e .
           git clone -q --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp wcpp
           test "$(git -C wcpp rev-parse HEAD)" = "$WHISPER_COMMIT"
