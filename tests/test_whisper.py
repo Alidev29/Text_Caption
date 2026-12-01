@@ -19,6 +19,11 @@ def test_command_gpu_and_cpu_and_prompt():
     assert "-ng" in cpu and cpu[cpu.index("--prompt") + 1] == "مرحبا meeting"
 
 
+def test_command_keeps_the_log_that_names_the_device():
+    # -np ("no prints") would also hide the backend lines device_from_log reads
+    assert "-np" not in command(Path("w.exe"), S, Path("a.wav"), Path("o"), 8)
+
+
 def test_default_threads_is_at_least_one():
     assert default_threads() >= 1
 

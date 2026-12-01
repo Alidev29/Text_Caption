@@ -66,9 +66,9 @@ jobs:
         run: |
           set -o pipefail
           tiny=$(python scripts/fetch.py tiny cache); vad=$(python scripts/fetch.py vad cache); wav=$(python scripts/fetch.py sample cache)
-          wcpp/build/bin/whisper-cli -m "$tiny" -f "$wav" -l auto -oj -of gpu -ml 1 -sow -np --vad -vm "$vad" > gpu.log 2>&1 || { cat gpu.log; exit 1; }
+          wcpp/build/bin/whisper-cli -m "$tiny" -f "$wav" -l auto -oj -of gpu -ml 1 -sow --vad -vm "$vad" > gpu.log 2>&1 || { cat gpu.log; exit 1; }
           cat gpu.log
           python -c "import sys; from textcaption.whisper import device_from_log as d; sys.exit(d(open('gpu.log').read()) != 'gpu')"
-          wcpp/build/bin/whisper-cli -m "$tiny" -f "$wav" -l auto -oj -of cpu -ml 1 -sow -np --vad -vm "$vad" -ng > cpu.log 2>&1 || { cat cpu.log; exit 1; }
+          wcpp/build/bin/whisper-cli -m "$tiny" -f "$wav" -l auto -oj -of cpu -ml 1 -sow --vad -vm "$vad" -ng > cpu.log 2>&1 || { cat cpu.log; exit 1; }
           cat cpu.log
           python -c "import sys; from textcaption.whisper import device_from_log as d; sys.exit(d(open('cpu.log').read()) != 'cpu')"

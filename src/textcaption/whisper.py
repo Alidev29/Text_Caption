@@ -34,7 +34,6 @@ def command(exe: Path, s: Settings, wav: Path, out_prefix: Path, threads: int) -
     cmd = [str(exe), "-m", str(s.model), "-f", str(wav), "-l", "auto", "-t", str(threads),
            "-oj", "-of", str(out_prefix),
            "-ml", "1", "-sow",  # one segment per whole word, with its own start and end
-           "-np",               # no live text on stdout (we read the JSON file)
            "--vad", "-vm", str(s.vad_model)]  # skip silence and music: no invented text
     if not s.gpu:
         cmd.append("-ng")
