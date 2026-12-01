@@ -94,9 +94,14 @@ jobs:
       - name: Build whisper-cli with Vulkan as a loadable backend
         shell: bash
         run: |
+          # SPIRV-Headers (header-only, needed to build the Vulkan backend), same SDK release.
+          git clone -q --depth 1 --branch vulkan-sdk-1.4.309.0 https://github.com/KhronosGroup/SPIRV-Headers spirv
+          test "$(git -C spirv rev-parse HEAD)" = 09913f088a1197aba4aefd300a876b2ebbaa3391
+          cmake -S spirv -B spirv/build -DSPIRV_HEADERS_ENABLE_TESTS=OFF && cmake --install spirv/build --prefix "$PWD/spirv-install"
           git clone -q --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp wcpp
           test "$(git -C wcpp rev-parse HEAD)" = "$WHISPER_COMMIT"
           cmake -S wcpp -B wcpp/build -DGGML_NATIVE=OFF -DWHISPER_BUILD_TESTS=OFF \
+            -DCMAKE_PREFIX_PATH="$PWD/spirv-install" \
             -DGGML_VULKAN=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DBUILD_SHARED_LIBS=ON
           cmake --build wcpp/build --config Release -j 4 --target whisper-cli
           ls wcpp/build/bin/Release
