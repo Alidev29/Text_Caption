@@ -15,8 +15,8 @@ WHISPER_TAG = "v1.9.6"
 WHISPER_COMMIT = "96ec4d9823e9d0211944172da35f9f29134af990"
 
 # Hugging Face files are pinned to a repo commit, never to "main".
-HF_WHISPER_COMMIT = ""   # ggerganov/whisper.cpp (filled from `--pins`)
-HF_VAD_COMMIT = ""       # ggml-org/whisper-vad
+HF_WHISPER_COMMIT = "5359861c739e955e79d9a303bcbc70fb988958b1"  # ggerganov/whisper.cpp
+HF_VAD_COMMIT = "9ffd54a1e1ee413ddf265af9913beaf518d1639b"      # ggml-org/whisper-vad
 
 FILES = {
     # Main model: Whisper large-v3-turbo, 8-bit (MIT).
@@ -67,6 +67,7 @@ def fetch_pinned(url: str, expected: str, cache: Path) -> Path:
 
 def _print_pins(cache: Path) -> None:
     """Print the current commit of each Hugging Face repo and the SHA-256 of each file there."""
+    cache.mkdir(parents=True, exist_ok=True)
     commits = {}
     for repo in ("ggerganov/whisper.cpp", "ggml-org/whisper-vad"):
         with urllib.request.urlopen(f"https://huggingface.co/api/models/{repo}", timeout=60) as r:
