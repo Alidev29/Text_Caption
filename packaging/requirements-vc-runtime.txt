@@ -1,0 +1,2 @@
+# Visual C++ runtime DLLs (msvcp140*.dll, concrt140.dll) copied next to python.exe and whisper-cli.exe.
+msvc-runtime==14.44.35112 --hash=sha256:aba7fbe71897d25ed53fbb7f391e9f50289378a8a9ae218ba18530c663448391

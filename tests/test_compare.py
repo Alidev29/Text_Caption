@@ -1,0 +1,115 @@
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+from conftest import make_media
+from textcaption import compare
+from textcaption.compare import RUNS, RunReport, result_dir, results_text
+
+DATA = Path(__file__).parent / "data"
+
+
+@pytest.fixture
+def root(tmp_path, ffmpeg, fake_whisper):
+    """An unzipped comparison folder with a fake whisper-cli and the real ffmpeg."""
+    r = tmp_path / "TextCaption-compare"
+    (r / "bin").mkdir(parents=True)
+    (r / "models").mkdir()
+    shutil.copy(fake_whisper, r / "bin" / fake_whisper.name)
+    os.symlink(ffmpeg, r / "bin" / "ffmpeg")
+    for name in ("ggml-large-v3-turbo-q8_0.bin", "ggml-dialect-q8_0.bin", "ggml-silero-v5.1.2.bin"):
+        (r / "models" / name).write_bytes(b"model")
+    return r
+
+
+@pytest.fixture
+def clip(tmp_path, ffmpeg):
+    folder = tmp_path / "مجلد تجربة"
+    folder.mkdir()
+    return make_media(ffmpeg, folder / "مقطع.mp3", "-f", "lavfi", "-i", "sine=duration=3")
+
+
+def _out(clip):
+    return clip.parent / f"{clip.stem}_compare"
+
+
+@pytest.mark.ffmpeg
+def test_all_runs_write_files_and_results(root, clip):
+    reports = compare.compare(clip, root, say=lambda *a: None)
+    assert [r.status for r in reports] == ["ok", "ok", "ok", "ok"]
+    out = _out(clip)
+    assert (out / "A_turbo_graphics_BOM.srt").read_bytes().startswith(b"\xef\xbb\xbf")
+    assert not (out / "A_turbo_graphics.srt").read_bytes().startswith(b"\xef\xbb\xbf")
+    assert "مرحبا" in (out / "B_turbo_cpu_only.srt").read_text("utf-8")
+    assert (out / "D_turbo_graphics_mixed_language_prompt.md").read_text("utf-8").startswith("# مقطع\n")
+    assert "Limit: 40 minutes per hour of audio." in (out / "results.txt").read_text("utf-8")
+    assert not (root / "work").exists()
+
+
+@pytest.mark.ffmpeg
+def test_runs_use_their_model_device_and_prompt(root, clip, tmp_path, monkeypatch):
+    import json
+    log = tmp_path / "calls.jsonl"
+    monkeypatch.setenv("FAKE_WHISPER_LOG", str(log))
+    compare.compare(clip, root, say=lambda *a: None)
+    calls = [json.loads(line) for line in log.read_text("utf-8").splitlines()]
+    models = [Path(c[c.index("-m") + 1]).name for c in calls]
+    assert models == ["ggml-large-v3-turbo-q8_0.bin", "ggml-large-v3-turbo-q8_0.bin",
+                      "ggml-dialect-q8_0.bin", "ggml-large-v3-turbo-q8_0.bin"]
+    assert ["-ng" in c for c in calls] == [False, True, False, False]
+    assert calls[3][calls[3].index("--prompt") + 1] == compare.MIXED_PROMPT
+
+
+@pytest.mark.ffmpeg
+def test_gpu_failure_does_not_stop_other_runs(root, clip, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_FAIL", "gpu")
+    statuses = [r.status for r in compare.compare(clip, root, say=lambda *a: None)]
+    assert statuses[0].startswith("failed:") and "device lost" in statuses[0]
+    assert statuses[1] == "ok"
+    assert not (_out(clip) / "A_turbo_graphics.srt").exists()
+
+
+@pytest.mark.ffmpeg
+def test_missing_dialect_model_is_skipped(root, clip):
+    (root / "models" / "ggml-dialect-q8_0.bin").unlink()
+    assert compare.compare(clip, root, say=lambda *a: None)[2].status == "skipped: model not available"
+
+
+@pytest.mark.ffmpeg
+def test_silent_clip_gives_empty_srt_and_no_speech_md(root, clip, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_JSON", str(DATA / "whisper_empty.json"))
+    compare.compare(clip, root, say=lambda *a: None)
+    assert (_out(clip) / "B_turbo_cpu_only.srt").read_text("utf-8") == ""
+    assert "(no speech found)" in (_out(clip) / "B_turbo_cpu_only.md").read_text("utf-8")
+
+
+@pytest.mark.ffmpeg
+def test_no_audio_exits_2(root, tmp_path, ffmpeg, capsys):
+    video = make_media(ffmpeg, tmp_path / "v.mp4", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=1")
+    assert compare.main([str(video)], root) == 2
+    assert "This file has no audio track." in capsys.readouterr().out
+
+
+def test_no_file_given_explains_what_to_do(tmp_path, capsys):
+    assert compare.main([], tmp_path) == 2
+    assert "Drag a clip (2-3 minutes) onto Compare.cmd." in capsys.readouterr().out
+
+
+def test_result_dir_never_overwrites(tmp_path):
+    clip = tmp_path / "x.mp3"
+    clip.touch()
+    assert result_dir(clip).name == "x_compare"
+    assert result_dir(clip).name == "x_compare (2)"
+
+
+def test_slug():
+    assert RUNS[0].slug == "turbo_graphics"
+    assert RUNS[2].slug == "gulf_saudi_model_graphics"
+
+
+def test_gpu_run_that_used_cpu_is_flagged():
+    text = results_text("x.mp3", 120.0, [RunReport(RUNS[0], "ok", 60.0, "cpu", 30.0, "ar")])
+    assert "graphics not used (fell back to CPU)" in text and "30.0" in text
+    assert "Limit: 40 minutes per hour of audio." in text

@@ -72,3 +72,75 @@ jobs:
           name: dialect-model
           path: dialect-model
           retention-days: 7
+
+  windows:
+    needs: dialect-model
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Vulkan SDK (for building only; users get the Vulkan runtime from their graphics driver)
+        uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: 1.4.309.0
+          cache: true
+
+      - name: Build whisper-cli with Vulkan as a loadable backend
+        shell: bash
+        run: |
+          git clone -q --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp wcpp
+          test "$(git -C wcpp rev-parse HEAD)" = "$WHISPER_COMMIT"
+          cmake -S wcpp -B wcpp/build -DGGML_NATIVE=OFF -DWHISPER_BUILD_TESTS=OFF \
+            -DGGML_VULKAN=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DBUILD_SHARED_LIBS=ON
+          cmake --build wcpp/build --config Release -j 4 --target whisper-cli
+          ls wcpp/build/bin/Release
+
+      - name: Make whisper-cli read its command line as UTF-8 (Arabic names and prompt)
+        shell: pwsh
+        run: |
+          $mt = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter mt.exe |
+                Where-Object { $_.FullName -like '*\x64\*' } | Select-Object -Last 1
+          & $mt.FullName -nologo -manifest packaging\utf8.manifest "-outputresource:wcpp\build\bin\Release\whisper-cli.exe;#1"
+          if ($LASTEXITCODE -ne 0) { throw "mt.exe failed" }
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dialect-model
+          path: dialect-model
+
+      - name: Build the comparison zip
+        run: |
+          python -m pip install -q pefile
+          python scripts/build_compare.py --out dist --whisper-bin wcpp\build\bin\Release --whisper-src wcpp --dialect dialect-model
+
+      - name: Smoke run from an Arabic folder, as the owner would
+        shell: pwsh
+        run: |
+          $dir = "C:\تجربة نص"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item -Recurse dist\TextCaption-compare "$dir\TextCaption-compare"
+          $sample = python scripts/fetch.py sample cache
+          $clip = "$dir\مقطع تجربة.mp4"
+          & "$dir\TextCaption-compare\bin\ffmpeg.exe" -nostdin -hide_banner -loglevel error -y `
+              -f lavfi -i "color=c=black:s=320x240:d=11" -i $sample -shortest -c:v libx264 -c:a aac $clip
+          if ($LASTEXITCODE -ne 0) {  # the LGPL ffmpeg has no libx264: fall back to its own mpeg4
+            & "$dir\TextCaption-compare\bin\ffmpeg.exe" -nostdin -hide_banner -loglevel error -y `
+                -f lavfi -i "color=c=black:s=320x240:d=11" -i $sample -shortest -c:v mpeg4 -c:a aac $clip
+          }
+          $env:TEXTCAPTION_NO_PAUSE = "1"
+          & cmd /c "`"$dir\TextCaption-compare\Compare.cmd`" `"$clip`""
+          if ($LASTEXITCODE -ne 0) { throw "Compare.cmd failed ($LASTEXITCODE)" }
+          python scripts/check_smoke.py "$dir\مقطع تجربة_compare"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TextCaption-compare
+          path: dist/TextCaption-compare.zip
+          retention-days: 14
+          compression-level: 0
