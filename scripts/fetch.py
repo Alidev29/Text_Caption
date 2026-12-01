@@ -20,11 +20,14 @@ HF_VAD_COMMIT = "9ffd54a1e1ee413ddf265af9913beaf518d1639b"      # ggml-org/whisp
 
 FILES = {
     # Main model: Whisper large-v3-turbo, 8-bit (MIT).
-    "turbo": (f"https://huggingface.co/ggerganov/whisper.cpp/resolve/{HF_WHISPER_COMMIT}/ggml-large-v3-turbo-q8_0.bin", ""),
+    "turbo": (f"https://huggingface.co/ggerganov/whisper.cpp/resolve/{HF_WHISPER_COMMIT}/ggml-large-v3-turbo-q8_0.bin",
+              "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1"),
     # Small multilingual model, only for CI tests.
-    "tiny": (f"https://huggingface.co/ggerganov/whisper.cpp/resolve/{HF_WHISPER_COMMIT}/ggml-tiny.bin", ""),
+    "tiny": (f"https://huggingface.co/ggerganov/whisper.cpp/resolve/{HF_WHISPER_COMMIT}/ggml-tiny.bin",
+             "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"),
     # Silero voice detection for whisper.cpp (MIT).
-    "vad": (f"https://huggingface.co/ggml-org/whisper-vad/resolve/{HF_VAD_COMMIT}/ggml-silero-v5.1.2.bin", ""),
+    "vad": (f"https://huggingface.co/ggml-org/whisper-vad/resolve/{HF_VAD_COMMIT}/ggml-silero-v5.1.2.bin",
+            "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf"),
     # 11 s of public-domain speech (J. F. Kennedy, 1961), 16 kHz mono.
     "sample": (f"https://raw.githubusercontent.com/ggml-org/whisper.cpp/{WHISPER_TAG}/samples/jfk.wav",
                "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e"),

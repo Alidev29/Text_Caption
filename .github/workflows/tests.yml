@@ -26,9 +26,6 @@ jobs:
           python -m pip install -e ".[test]"
           python -m pytest -q
 
-      - name: Pins (current Hugging Face commits and file hashes, for scripts/fetch.py)
-        run: python scripts/fetch.py --pins cache-pins
-
       - name: Build whisper-cli (CPU)
         run: |
           git clone -q --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp wcpp

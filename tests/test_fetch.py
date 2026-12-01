@@ -35,3 +35,8 @@ def test_unpinned_file_is_never_used(tmp_path, monkeypatch):
 def test_hugging_face_urls_are_pinned_to_a_commit():
     for url, _ in fetch.FILES.values():
         assert "/resolve/main/" not in url
+
+
+def test_every_file_is_pinned():
+    for url, sha in fetch.FILES.values():
+        assert len(sha) == 64, url
