@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from textcaption.whisper import (Settings, WhisperFailed, command, default_threads,
-                                 device_from_log, run)
+                                 device_from_log, run, timings)
 
 S = Settings(Path("m.bin"), gpu=True, vad_model=Path("v.bin"))
 
@@ -52,3 +52,53 @@ def test_run_failure_raises_with_stderr_tail(fake_whisper, tmp_path, monkeypatch
     monkeypatch.setenv("FAKE_WHISPER_FAIL", "1")
     with pytest.raises(WhisperFailed, match="failed to encode"):
         run(fake_whisper, S, tmp_path / "a.wav", tmp_path)
+
+
+def test_prompt_is_carried_through_the_whole_file():
+    cmd = command(Path("w.exe"), replace(S, prompt="x"), Path("a.wav"), Path("o"), 8)
+    assert "--carry-initial-prompt" in cmd
+    assert "--carry-initial-prompt" not in command(Path("w.exe"), S, Path("a.wav"), Path("o"), 8)
+
+
+LOG = """whisper_print_timings:     load time =  1500.00 ms
+whisper_print_timings:   encode time = 20000.00 ms
+whisper_print_timings:    total time = 31500.50 ms
+"""
+
+
+def test_timings_read_load_and_total_seconds():
+    assert timings(LOG) == (1.5, 31.5005)
+    assert timings("nothing here") == (None, None)
+
+
+def test_run_reports_whisper_timings(fake_whisper, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_TIMINGS", "1")
+    r = run(fake_whisper, S, tmp_path / "a.wav", tmp_path)
+    assert (r.load_seconds, r.total_seconds) == (1.5, 31.5)
+
+
+def test_failure_names_the_exit_code_in_hex(fake_whisper, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_FAIL", "crash")  # exits with no output, like an access violation
+    with pytest.raises(WhisperFailed, match=r"^exit code \d+ \(0x[0-9A-F]{8}\)$"):
+        run(fake_whisper, S, tmp_path / "a.wav", tmp_path)
+
+
+def test_exit_text_shows_windows_crash_codes_in_hex():
+    from textcaption.whisper import exit_text
+    assert exit_text(3221225477) == "exit code 3221225477 (0xC0000005)"   # access violation
+    assert exit_text(-1073741819) == "exit code -1073741819 (0xC0000005)"
+
+
+def test_ticks_while_whisper_runs(fake_whisper, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_SLEEP", "0.5")
+    ticks = []
+    run(fake_whisper, S, tmp_path / "a.wav", tmp_path, on_tick=ticks.append, tick_seconds=0.1)
+    assert ticks and ticks == sorted(ticks)
+
+
+def test_hidden_window_is_optional(fake_whisper, tmp_path):
+    import textcaption.whisper as w
+    # Compare.cmd shows a console: whisper-cli must share it so closing the window stops it too
+    assert w._creationflags(hidden=False) == 0
+    assert w._creationflags(hidden=True) == w.NO_WINDOW
+    assert run(fake_whisper, S, tmp_path / "a.wav", tmp_path, hidden=False).device == "gpu"

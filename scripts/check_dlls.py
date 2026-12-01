@@ -2,16 +2,19 @@
 
     python scripts/check_dlls.py DIR/TextCaption-compare
 
-A DLL import is fine when the file is inside the package (python/ or next to the binary,
-any folder: Python packages add their own folders) or when Windows itself always ships it.
+A DLL import is fine when the file is next to the binary that imports it (for Python
+modules: also next to python.exe) or when Windows itself always ships it.
 Anything else (e.g. MSVCP140.dll from the Visual C++ redistributable) only works on PCs that
 happen to have it installed, so the build must include it. Exit code 1 lists the missing ones.
 """
 
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath as PurePath
 
-import pefile
+try:
+    import pefile
+except ImportError:  # only missing_imports needs it (CI build); is_found is plain Python
+    pefile = None
 
 # DLLs that are part of every Windows 10/11 installation.
 WINDOWS_DLLS = {
@@ -38,10 +41,28 @@ def is_windows_dll(name: str) -> bool:
     return name in WINDOWS_DLLS or name.startswith(("api-ms-win-", "ext-ms-"))
 
 
+def is_found(binary: PurePath, dll: str, files_by_dir: dict[PurePath, set[str]]) -> bool:
+    """Would Windows find dll when loading binary? It looks next to the program (and in Windows).
+
+    binary and the keys of files_by_dir are paths inside the package. Python modules under
+    python/ are loaded by python.exe, so they also find the DLLs next to it.
+    """
+    if is_windows_dll(dll):
+        return True
+    dll = dll.lower()
+    folders = [binary.parent]
+    if binary.parts[0] == "python":
+        folders.append(PurePath("python"))
+    return any(dll in files_by_dir.get(folder, set()) for folder in folders)
+
+
 def missing_imports(package: Path) -> dict[str, list[str]]:
     """{missing dll: [binaries that import it]}"""
     binaries = [p for p in package.rglob("*") if p.suffix.lower() in (".dll", ".pyd", ".exe")]
-    shipped = {p.name.lower() for p in binaries}
+    files_by_dir: dict[PurePath, set[str]] = {}
+    for p in package.rglob("*"):
+        if p.is_file():
+            files_by_dir.setdefault(PurePath(p.parent.relative_to(package).as_posix()), set()).add(p.name.lower())
     missing: dict[str, list[str]] = {}
     for binary in binaries:
         try:
@@ -49,10 +70,11 @@ def missing_imports(package: Path) -> dict[str, list[str]]:
             pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"]])
         except pefile.PEFormatError:
             continue
+        rel = PurePath(binary.relative_to(package).as_posix())
         for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
             dll = entry.dll.decode(errors="replace")
-            if dll.lower() not in shipped and not is_windows_dll(dll):
-                missing.setdefault(dll, []).append(str(binary.relative_to(package)))
+            if not is_found(rel, dll, files_by_dir):
+                missing.setdefault(dll, []).append(str(rel))
         pe.close()
     return missing
 

@@ -143,6 +143,10 @@ def build(out: Path, whisper_bin: Path, whisper_src: Path, dialect: Path | None)
     for dll in vc_runtime(cache):
         shutil.copy2(dll, bin_dir / dll.name)
         shutil.copy2(dll, pkg / "python" / dll.name)
+    # vcruntime140*.dll come with Python (not in the msvc-runtime wheel's data folder);
+    # whisper-cli.exe needs its own copies, since Windows does not look in python/ for it.
+    for dll in (pkg / "python").glob("vcruntime140*.dll"):
+        shutil.copy2(dll, bin_dir / dll.name)
     shutil.copy2(whisper_src / "LICENSE", licenses / "whisper.cpp-LICENSE.txt")
     extract_ffmpeg(fetch_pinned(*FFMPEG, cache), bin_dir, licenses)
 

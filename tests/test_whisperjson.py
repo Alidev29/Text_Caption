@@ -37,3 +37,8 @@ def test_bracketed_tags_are_dropped():
             '{"offsets": {"from": 1100, "to": 1200}, "text": " ok"}]}').encode()
     t = whisperjson.parse(data)
     assert [w.text for w in t.words] == ["ok"] and t.language == ""
+
+
+def test_raw_control_character_in_a_word_is_accepted():
+    data = b'{"transcription": [{"offsets": {"from": 0, "to": 10}, "text": " a\tb"}]}'
+    assert whisperjson.parse(data).words[0].text == "a\tb"

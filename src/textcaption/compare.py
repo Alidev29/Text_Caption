@@ -9,6 +9,7 @@ that writes their dialect best within 40 minutes per hour of audio.
 import re
 import shutil
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -53,8 +54,9 @@ class RunReport:
     status: str                      # "ok", "failed: <reason>" or "skipped: <reason>"
     seconds: float | None = None
     device: str | None = None        # what whisper-cli really used
-    minutes_per_hour: float | None = None
+    minutes_per_hour: float | None = None  # transcription time per hour of audio, model loading left out
     language: str | None = None
+    load_seconds: float | None = None      # model loading (paid once per file)
 
 
 def result_dir(clip: Path) -> Path:
@@ -81,29 +83,42 @@ def results_text(clip_name: str, audio_seconds: float, reports: list[RunReport])
             f"Audio length: {markdown.clock(audio_seconds)}",
             f"Limit: {LIMIT_MINUTES_PER_HOUR} minutes per hour of audio.",
             "",
-            f"{'Run':<4}{'Title':<42}{'Device':<8}{'Time (s)':>9}{'Min/hour':>10}  {'Lang':<5}Status"]
+            f"{'Run':<4}{'Title':<42}{'Device':<8}{'Time (s)':>9}{'Load (s)':>9}{'Min/hour':>10}  {'Lang':<5}Status"]
     for r in reports:
         time_s = f"{r.seconds:.1f}" if r.seconds is not None else "-"
         per_hour = f"{r.minutes_per_hour:.1f}" if r.minutes_per_hour is not None else "-"
+        load = f"{r.load_seconds:.1f}" if r.load_seconds is not None else "-"
         note = ""
         if r.run.gpu and r.device == "cpu":
             note = "  (graphics not used (fell back to CPU))"
-        rows.append(f"{r.run.key:<4}{r.run.title:<42}{r.device or '-':<8}{time_s:>9}{per_hour:>10}"
+        rows.append(f"{r.run.key:<4}{r.run.title:<42}{r.device or '-':<8}{time_s:>9}{load:>9}{per_hour:>10}"
                     f"  {r.language or '-':<5}{r.status}{note}")
+    rows += ["",
+             "Min/hour leaves out model loading (paid once per file). Values close to 40 need",
+             "the 1-hour check: a laptop slows down as it warms up over a long recording."]
     return "\n".join(rows) + "\n"
 
 
 def _one_run(run_: Run, root: Path, wav: Path, work: Path, audio_seconds: float,
-             out: Path, title: str) -> RunReport:
+             out: Path, title: str, say=print) -> RunReport:
     model = root / "models" / run_.model_file
     if not model.exists():
         return RunReport(run_, "skipped: model not available")
     settings = Settings(model, run_.gpu, root / "models" / VAD, run_.prompt)
     try:
-        result = run(_tool(root, "whisper-cli"), settings, wav, work)
+        return _transcribe_and_write(run_, root, settings, wav, work, audio_seconds, out, title, say)
     except WhisperFailed as exc:
-        reason = " | ".join(str(exc).splitlines()[-2:])
-        return RunReport(run_, f"failed: {reason}")
+        return RunReport(run_, f"failed: {exc}")
+    except Exception as exc:  # anything else (bad output, missing program): this run only
+        return RunReport(run_, f"failed: {type(exc).__name__}: {exc}")
+
+
+def _transcribe_and_write(run_: Run, root: Path, settings: Settings, wav: Path, work: Path,
+                          audio_seconds: float, out: Path, title: str, say) -> RunReport:
+    def tick(elapsed: float) -> None:
+        say(f"  still working ... {markdown.clock(elapsed)}")
+    # hidden=False: whisper-cli shares this console, so closing the window stops it too.
+    result = run(_tool(root, "whisper-cli"), settings, wav, work, hidden=False, on_tick=tick)
     words = result.transcript.words
     lines = captions.split_lines(words)
     name = f"{run_.key}_{run_.slug}"
@@ -112,14 +127,17 @@ def _one_run(run_: Run, root: Path, wav: Path, work: Path, audio_seconds: float,
         (out / f"{name}_BOM.srt").write_text(srt.render(lines, bom=True), encoding="utf-8", newline="\n")
     (out / f"{name}.md").write_text(markdown.render(title, markdown.paragraphs(words)),
                                     encoding="utf-8", newline="\n")
-    per_hour = result.seconds / audio_seconds * 60 if audio_seconds > 0 else None
-    return RunReport(run_, "ok", result.seconds, result.device, per_hour, result.transcript.language)
+    busy = result.seconds  # without whisper-cli's own timings, count the whole run
+    if result.load_seconds is not None and result.total_seconds is not None:
+        busy = result.total_seconds - result.load_seconds
+    per_hour = busy / audio_seconds * 60 if audio_seconds > 0 else None
+    return RunReport(run_, "ok", result.seconds, result.device, per_hour,
+                     result.transcript.language, result.load_seconds)
 
 
 def compare(clip: Path, root: Path, runs: list[Run] = RUNS, say=print) -> list[RunReport]:
-    work = root / "work"
-    shutil.rmtree(work, ignore_errors=True)
-    work.mkdir()
+    # A folder of its own: a second clip dropped while this one runs must not share files.
+    work = Path(tempfile.mkdtemp(prefix="work-", dir=root))
     try:
         say("Extracting the audio ...")
         wav = work / "audio.wav"
@@ -128,7 +146,7 @@ def compare(clip: Path, root: Path, runs: list[Run] = RUNS, say=print) -> list[R
         reports = []
         for run_ in runs:
             say(f"Run {run_.key}: {run_.title} ...")
-            report = _one_run(run_, root, wav, work, audio_seconds, out, clip.stem)
+            report = _one_run(run_, root, wav, work, audio_seconds, out, clip.stem, say)
             say(f"  {report.status}" + (f", {report.seconds:.1f} s on {report.device}" if report.seconds else ""))
             reports.append(report)
         text = results_text(clip.name, audio_seconds, reports)
@@ -143,13 +161,20 @@ def main(argv: list[str], root: Path) -> int:
     if not argv:
         print("Drag a clip (2-3 minutes) onto Compare.cmd.")
         return 2
-    clip = Path(argv[0])
-    try:
-        reports = compare(clip, root)
-    except NoAudio:
-        print("This file has no audio track.")
-        return 2
-    return 0 if any(r.status == "ok" for r in reports) else 1
+    codes = []
+    for raw in argv:  # several dropped clips: one after the other
+        clip = Path(raw)
+        print(f"\n=== {clip.name} ===")
+        try:
+            reports = compare(clip, root)
+            codes.append(0 if any(r.status == "ok" for r in reports) else 1)
+        except NoAudio:
+            print("This file has no audio track.")
+            codes.append(2)
+        except (RuntimeError, OSError) as exc:  # ffmpeg could not read it, or a folder is read-only
+            print(f"Could not read this file or write next to it: {exc}")
+            codes.append(1)
+    return min(codes)  # 0 if any clip worked
 
 
 if __name__ == "__main__":

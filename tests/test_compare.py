@@ -45,7 +45,7 @@ def test_all_runs_write_files_and_results(root, clip):
     assert "مرحبا" in (out / "B_turbo_cpu_only.srt").read_text("utf-8")
     assert (out / "D_turbo_graphics_mixed_language_prompt.md").read_text("utf-8").startswith("# مقطع\n")
     assert "Limit: 40 minutes per hour of audio." in (out / "results.txt").read_text("utf-8")
-    assert not (root / "work").exists()
+    assert not list(root.glob("work*"))
 
 
 @pytest.mark.ffmpeg
@@ -113,3 +113,43 @@ def test_gpu_run_that_used_cpu_is_flagged():
     text = results_text("x.mp3", 120.0, [RunReport(RUNS[0], "ok", 60.0, "cpu", 30.0, "ar")])
     assert "graphics not used (fell back to CPU)" in text and "30.0" in text
     assert "Limit: 40 minutes per hour of audio." in text
+
+
+@pytest.mark.ffmpeg
+def test_invalid_output_fails_that_run_only(root, clip, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_BAD_JSON", "1")
+    reports = compare.compare(clip, root, say=lambda *a: None)
+    assert all(r.status.startswith("failed: JSONDecodeError") for r in reports)
+    assert (_out(clip) / "results.txt").exists()
+
+
+@pytest.mark.ffmpeg
+def test_another_runs_work_folder_is_left_alone(root, clip):
+    other = root / "work"  # what the previous version used for every clip
+    other.mkdir()
+    (other / "audio.wav").write_bytes(b"busy")
+    compare.compare(clip, root, say=lambda *a: None)
+    assert (other / "audio.wav").read_bytes() == b"busy"
+
+
+@pytest.mark.ffmpeg
+def test_minutes_per_hour_leave_out_model_loading(root, clip, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_TIMINGS", "1")  # load 1.5 s, total 31.5 s
+    r = compare.compare(clip, root, say=lambda *a: None)[1]
+    assert r.load_seconds == 1.5
+    assert r.minutes_per_hour == pytest.approx(30.0 / 3.0 * 60, rel=0.02)  # 3 s clip
+
+
+@pytest.mark.ffmpeg
+def test_several_dropped_clips_are_each_compared(root, clip, ffmpeg, capsys):
+    second = make_media(ffmpeg, clip.parent / "ثاني.mp3", "-f", "lavfi", "-i", "sine=duration=2")
+    assert compare.main([str(clip), str(second)], root) == 0
+    assert _out(clip).exists() and (clip.parent / "ثاني_compare").exists()
+
+
+@pytest.mark.ffmpeg
+def test_broken_file_gives_a_short_message(root, tmp_path, capsys):
+    bad = tmp_path / "bad.mp3"
+    bad.write_bytes(b"not audio")
+    assert compare.main([str(bad)], root) == 1
+    assert "Could not read this file" in capsys.readouterr().out

@@ -6,6 +6,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from textcaption.audio import NO_WINDOW
 from textcaption.whisperjson import Transcript, parse
@@ -22,12 +23,14 @@ class Settings:
 @dataclass
 class RunResult:
     transcript: Transcript
-    seconds: float   # wall-clock time of the whisper-cli run
-    device: str      # "gpu" or "cpu": what whisper-cli really used
+    seconds: float                       # wall-clock time of the whole whisper-cli run
+    device: str                          # "gpu" or "cpu": what whisper-cli really used
+    load_seconds: float | None = None    # model loading, from whisper-cli's own timings
+    total_seconds: float | None = None   # loading + transcription, from the same timings
 
 
 class WhisperFailed(Exception):
-    """whisper-cli failed; the message is the end of its error output."""
+    """whisper-cli failed; the message has its exit code and the end of its error output."""
 
 
 def command(exe: Path, s: Settings, wav: Path, out_prefix: Path, threads: int) -> list[str]:
@@ -38,7 +41,8 @@ def command(exe: Path, s: Settings, wav: Path, out_prefix: Path, threads: int) -
     if not s.gpu:
         cmd.append("-ng")
     if s.prompt:
-        cmd += ["--prompt", s.prompt]
+        # Without --carry-initial-prompt the prompt only helps the first minute or so.
+        cmd += ["--prompt", s.prompt, "--carry-initial-prompt"]
     return cmd
 
 
@@ -51,16 +55,45 @@ def device_from_log(log: str) -> str:
     return "gpu" if re.search(r"using Vulkan\d* backend", log) else "cpu"
 
 
-def run(exe: Path, s: Settings, wav: Path, work: Path) -> RunResult:
+def timings(log: str) -> tuple[float | None, float | None]:
+    """(load, total) seconds from whisper-cli's "whisper_print_timings" lines."""
+    def find(name: str) -> float | None:
+        m = re.search(rf"{name} time =\s*([\d.]+) ms", log)
+        return float(m.group(1)) / 1000 if m else None
+    return find("load"), find("total")
+
+
+def exit_text(code: int) -> str:
+    # Windows crash codes (e.g. 0xC0000005, access violation) are easier to look up in hex.
+    return f"exit code {code} (0x{code & 0xFFFFFFFF:08X})"
+
+
+def _creationflags(hidden: bool) -> int:
+    return NO_WINDOW if hidden else 0
+
+
+def run(exe: Path, s: Settings, wav: Path, work: Path, *, hidden: bool = True,
+        on_tick: Callable[[float], None] | None = None, tick_seconds: float = 30.0) -> RunResult:
+    """hidden=False shares the caller's console window, so closing it stops whisper-cli too.
+    on_tick(elapsed seconds) is called every tick_seconds while whisper-cli runs."""
     out_prefix = work / "out"
     out_json = out_prefix.with_suffix(".json")
     out_json.unlink(missing_ok=True)  # never read an earlier run's result
     t0 = time.perf_counter()
-    result = subprocess.run(command(exe, s, wav, out_prefix, default_threads()),
-                            capture_output=True, creationflags=NO_WINDOW)
+    proc = subprocess.Popen(command(exe, s, wav, out_prefix, default_threads()),
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            creationflags=_creationflags(hidden))
+    while True:
+        try:
+            output, _ = proc.communicate(timeout=tick_seconds)
+            break
+        except subprocess.TimeoutExpired:  # still running: report progress, keep waiting
+            if on_tick:
+                on_tick(time.perf_counter() - t0)
     seconds = time.perf_counter() - t0
-    log = (result.stdout + result.stderr).decode("utf-8", errors="replace")
-    if result.returncode != 0 or not out_json.exists():
-        tail = "\n".join(log.strip().splitlines()[-5:])
-        raise WhisperFailed(tail or f"whisper-cli exit code {result.returncode}")
-    return RunResult(parse(out_json.read_bytes()), seconds, device_from_log(log))
+    log = output.decode("utf-8", errors="replace")
+    if proc.returncode != 0 or not out_json.exists():
+        tail = " | ".join(log.strip().splitlines()[-3:])
+        raise WhisperFailed(exit_text(proc.returncode) + (f": {tail}" if tail else ""))
+    load, total = timings(log)
+    return RunResult(parse(out_json.read_bytes()), seconds, device_from_log(log), load, total)

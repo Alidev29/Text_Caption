@@ -20,7 +20,8 @@ class Transcript:
 def parse(data: bytes) -> Transcript:
     # whisper.cpp can cut a multi-byte letter at a token edge; one bad character
     # must not lose the whole file, so broken bytes become U+FFFD.
-    doc = json.loads(data.decode("utf-8", errors="replace"))
+    # strict=False: whisper.cpp does not escape control characters (e.g. a tab) inside words.
+    doc = json.loads(data.decode("utf-8", errors="replace"), strict=False)
     words: list[Word] = []
     for seg in doc.get("transcription", []):
         raw = seg.get("text", "")
