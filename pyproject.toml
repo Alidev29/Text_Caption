@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "textcaption"
+version = "0.1.0"
+description = "Right-click speech-to-text (SRT captions and Markdown) for Windows, fully offline"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = []  # the runtime is the Python standard library only
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "ffmpeg: needs ffmpeg on PATH",
+  "whisper: needs a real whisper-cli (TEXTCAPTION_WHISPER_CLI) and model (TEXTCAPTION_MODEL)",
+]
+addopts = "-m 'not whisper'"
