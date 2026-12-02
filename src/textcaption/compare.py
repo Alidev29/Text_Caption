@@ -2,14 +2,17 @@
 
     Compare.cmd <clip>   (python -m textcaption.compare <clip> inside the unzipped folder)
 
-The owner reads the .md files, imports the .srt files into CapCut, and picks the run
-that writes their dialect best within 40 minutes per hour of audio.
+Round 2: the Gulf/Saudi model and turbo without a prompt are out (round 1 results).
+All runs use turbo with a prompt; they compare speed settings (beam search or greedy)
+and a prompt written with hamza and punctuation. The owner picks the fastest run that
+still writes their dialect well, within 40 minutes per hour of audio.
 """
 
 import re
 import shutil
 import sys
 import tempfile
+import wave
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,13 +21,16 @@ from textcaption.audio import NoAudio, to_wav
 from textcaption.whisper import Settings, WhisperFailed, run
 
 TURBO = "ggml-large-v3-turbo-q8_0.bin"
-DIALECT = "ggml-dialect-q8_0.bin"
 VAD = "ggml-silero-v5.1.2.bin"
 LIMIT_MINUTES_PER_HOUR = 40
 
 # Written the way the owner speaks: Gulf Arabic with English words kept in Latin letters.
 # Whisper copies the style of its prompt, so this nudges it to do the same.
-MIXED_PROMPT = "هذا تسجيل باللهجة الخليجية فيه كلمات إنجليزية مثل meeting و project و deadline."
+PROMPT_1 = "هذا تسجيل باللهجة الخليجية فيه كلمات إنجليزية مثل meeting و project و deadline."
+# PROMPT_1 written with hamza and punctuation (one word added to carry a hamza), so the
+# text may come out with them too. Only the style changes, so C/D compare fairly with A/B.
+PROMPT_2 = "هذا تسجيل باللهجة الخليجية، وفيه أحيانًا كلمات إنجليزية، مثل: meeting و project و deadline."
+WARM_UP_SECONDS = 30
 
 
 @dataclass(frozen=True)
@@ -34,6 +40,7 @@ class Run:
     model_file: str
     gpu: bool
     prompt: str | None = None
+    greedy: bool = False
 
     @property
     def slug(self) -> str:
@@ -41,10 +48,12 @@ class Run:
 
 
 RUNS = [
-    Run("A", "turbo, graphics", TURBO, gpu=True),
-    Run("B", "turbo, CPU only", TURBO, gpu=False),
-    Run("C", "Gulf/Saudi model, graphics", DIALECT, gpu=True),
-    Run("D", "turbo, graphics, mixed-language prompt", TURBO, gpu=True, prompt=MIXED_PROMPT),
+    Run("A", "graphics, prompt 1, beam search", TURBO, gpu=True, prompt=PROMPT_1),  # round 1's best (D)
+    Run("B", "graphics, prompt 1, greedy", TURBO, gpu=True, prompt=PROMPT_1, greedy=True),
+    Run("C", "graphics, prompt 2, beam search", TURBO, gpu=True, prompt=PROMPT_2),
+    Run("D", "graphics, prompt 2, greedy", TURBO, gpu=True, prompt=PROMPT_2, greedy=True),
+    # The full app falls back to the CPU when the graphics chip fails: how fast is that?
+    Run("E", "CPU only, prompt 2, greedy", TURBO, gpu=False, prompt=PROMPT_2, greedy=True),
 ]
 
 
@@ -95,7 +104,8 @@ def results_text(clip_name: str, audio_seconds: float, reports: list[RunReport])
                     f"  {r.language or '-':<5}{r.status}{note}")
     rows += ["",
              "Min/hour leaves out model loading (paid once per file). Values close to 40 need",
-             "the 1-hour check: a laptop slows down as it warms up over a long recording."]
+             "the 1-hour check: a laptop slows down as it warms up over a long recording.",
+             "Speed differences of less than 15% between runs are normal variation (heat, memory)."]
     return "\n".join(rows) + "\n"
 
 
@@ -104,7 +114,7 @@ def _one_run(run_: Run, root: Path, wav: Path, work: Path, audio_seconds: float,
     model = root / "models" / run_.model_file
     if not model.exists():
         return RunReport(run_, "skipped: model not available")
-    settings = Settings(model, run_.gpu, root / "models" / VAD, run_.prompt)
+    settings = Settings(model, run_.gpu, root / "models" / VAD, run_.prompt, run_.greedy)
     try:
         return _transcribe_and_write(run_, root, settings, wav, work, audio_seconds, out, title, say)
     except WhisperFailed as exc:
@@ -135,6 +145,26 @@ def _transcribe_and_write(run_: Run, root: Path, settings: Settings, wav: Path, 
                      result.transcript.language, result.load_seconds)
 
 
+def warm_up_clip(wav: Path, dst: Path, seconds: float = WARM_UP_SECONDS) -> Path:
+    """The first seconds of wav, for a short untimed run before the timed ones."""
+    with wave.open(str(wav)) as src, wave.open(str(dst), "wb") as out:
+        out.setparams(src.getparams())  # the frame count is corrected when out is closed
+        out.writeframes(src.readframes(int(seconds * src.getframerate())))
+    return dst
+
+
+def _warm_up(root: Path, wav: Path, work: Path) -> None:
+    """Pay one-time costs (graphics driver setup, cold memory) before run A is timed."""
+    model = root / "models" / TURBO
+    if not model.exists():
+        return
+    try:
+        run(_tool(root, "whisper-cli"), Settings(model, True, root / "models" / VAD, PROMPT_1),
+            warm_up_clip(wav, work / "warmup.wav"), work, hidden=False)
+    except Exception:  # a broken graphics chip shows up in the real runs; not here
+        pass
+
+
 def compare(clip: Path, root: Path, runs: list[Run] = RUNS, say=print) -> list[RunReport]:
     # A folder of its own: a second clip dropped while this one runs must not share files.
     work = Path(tempfile.mkdtemp(prefix="work-", dir=root))
@@ -143,6 +173,8 @@ def compare(clip: Path, root: Path, runs: list[Run] = RUNS, say=print) -> list[R
         wav = work / "audio.wav"
         audio_seconds = to_wav(str(_tool(root, "ffmpeg")), clip, wav)
         out = result_dir(clip)
+        say("Warming up (not timed) ...")
+        _warm_up(root, wav, work)
         reports = []
         for run_ in runs:
             say(f"Run {run_.key}: {run_.title} ...")
@@ -159,7 +191,7 @@ def compare(clip: Path, root: Path, runs: list[Run] = RUNS, say=print) -> list[R
 
 def main(argv: list[str], root: Path) -> int:
     if not argv:
-        print("Drag a clip (2-3 minutes) onto Compare.cmd.")
+        print("Drag a clip (5-10 minutes) onto Compare.cmd.")
         return 2
     codes = []
     for raw in argv:  # several dropped clips: one after the other

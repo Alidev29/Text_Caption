@@ -37,3 +37,10 @@ def test_real_whisper_silence_gives_no_words(real, ffmpeg, tmp_path):
                          "anullsrc=r=16000:cl=mono", "-t", "10", "-c:a", "pcm_s16le")
     r = run(exe, Settings(model, gpu=False, vad_model=vad), silence, tmp_path)
     assert r.transcript.words == []
+
+
+def test_real_whisper_greedy_with_prompt(real, tmp_path):
+    # Round 2 settings: whisper-cli must accept -bs 1 together with the carried prompt.
+    exe, model, vad, sample = real
+    s = Settings(model, gpu=False, vad_model=vad, prompt="hello, this is a test.", greedy=True)
+    assert len(run(exe, s, sample, tmp_path).transcript.words) > 5
