@@ -54,7 +54,7 @@ def test_runs_use_their_model_device_and_prompt(root, clip, tmp_path, monkeypatc
     log = tmp_path / "calls.jsonl"
     monkeypatch.setenv("FAKE_WHISPER_LOG", str(log))
     compare.compare(clip, root, say=lambda *a: None)
-    calls = [json.loads(line) for line in log.read_text("utf-8").splitlines()]
+    calls = [json.loads(line) for line in log.read_text("utf-8").splitlines()][1:]  # after the warm-up
     models = [Path(c[c.index("-m") + 1]).name for c in calls]
     assert models == ["ggml-large-v3-turbo-q8_0.bin"] * 5
     assert ["-ng" in c for c in calls] == [False, False, False, False, True]
@@ -63,18 +63,27 @@ def test_runs_use_their_model_device_and_prompt(root, clip, tmp_path, monkeypatc
     assert prompts == [compare.PROMPT_1] * 2 + [compare.PROMPT_2] * 3
 
 
-def test_prompt_2_shows_hamza_and_punctuation():
-    # Whisper copies its prompt's style: these should show up in the text it writes
-    assert compare.PROMPT_2 != compare.PROMPT_1
-    assert all(ch in compare.PROMPT_2 for ch in "أإ،.")
-    assert "meeting" in compare.PROMPT_2
+def test_prompt_2_is_prompt_1_with_hamza_and_punctuation():
+    # Whisper copies its prompt's style. Only the style may change, or C/D cannot be
+    # compared with A/B: no new sentence (and no stock phrase Whisper might repeat).
+    assert all(ch in compare.PROMPT_2 for ch in "أ،:") and "،" not in compare.PROMPT_1
+    assert "إن شاء الله" not in compare.PROMPT_2
+    assert len(compare.PROMPT_2.split()) <= len(compare.PROMPT_1.split()) + 1
+
+
+def test_prompts_do_not_give_away_the_test_clip():
+    # Words from the owner's test script (a talk about robots): a prompt holding them
+    # would make the runs that use it look better than they are.
+    for prompt in (compare.PROMPT_1, compare.PROMPT_2):
+        for word in ("روبوت", "آلي", "آلة", "sensor", "motor", "controller", "engineering"):
+            assert word not in prompt.lower()
 
 
 @pytest.mark.ffmpeg
 def test_gpu_failure_does_not_stop_other_runs(root, clip, monkeypatch):
     monkeypatch.setenv("FAKE_WHISPER_FAIL", "gpu")
     statuses = [r.status for r in compare.compare(clip, root, say=lambda *a: None)]
-    assert statuses[0].startswith("failed:") and "device lost" in statuses[0]
+    assert all(s.startswith("failed:") and "device lost" in s for s in statuses[:4])
     assert statuses[4] == "ok"  # E runs on the CPU
     assert not (_out(clip) / "A_graphics_prompt_1_beam_search.srt").exists()
 
@@ -162,3 +171,39 @@ def test_broken_file_gives_a_short_message(root, tmp_path, capsys):
     bad.write_bytes(b"not audio")
     assert compare.main([str(bad)], root) == 1
     assert "Could not read this file" in capsys.readouterr().out
+
+
+@pytest.mark.ffmpeg
+def test_graphics_warm_up_runs_first_and_is_not_reported(root, clip, tmp_path, monkeypatch):
+    # One-time costs (driver shader cache, cold memory) must not land in run A's time.
+    import json
+    log = tmp_path / "calls.jsonl"
+    monkeypatch.setenv("FAKE_WHISPER_LOG", str(log))
+    reports = compare.compare(clip, root, say=lambda *a: None)
+    calls = [json.loads(line) for line in log.read_text("utf-8").splitlines()]
+    assert len(calls) == 6 and len(reports) == 5
+    assert "-ng" not in calls[0] and Path(calls[0][calls[0].index("-f") + 1]).name == "warmup.wav"
+    rows = [l for l in (_out(clip) / "results.txt").read_text("utf-8").splitlines() if l[1:2] == " "]
+    assert [r[0] for r in rows] == list("ABCDE")  # no row for the warm-up
+
+
+@pytest.mark.ffmpeg
+def test_failed_warm_up_does_not_stop_the_runs(root, clip, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_FAIL", "gpu")
+    assert compare.compare(clip, root, say=lambda *a: None)[4].status == "ok"
+
+
+def test_warm_up_clip_is_the_first_seconds(tmp_path):
+    import wave
+    src = tmp_path / "audio.wav"
+    with wave.open(str(src), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+        w.writeframes(b"\x00\x00" * 16000 * 5)  # 5 s
+    dst = compare.warm_up_clip(src, tmp_path / "warmup.wav", seconds=2)
+    with wave.open(str(dst)) as w:
+        assert w.getnframes() == 32000 and w.getframerate() == 16000
+
+
+def test_results_say_small_speed_differences_are_noise():
+    text = results_text("x.mp3", 120.0, [RunReport(RUNS[0], "ok", 60.0, "gpu", 30.0, "ar")])
+    assert "less than 15%" in text

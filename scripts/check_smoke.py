@@ -13,9 +13,12 @@ def main(folder: Path) -> int:
     results = (folder / "results.txt").read_text("utf-8")
     print(results)
     problems = []
-    rows = {line[:4].strip(): line for line in results.splitlines() if line[:2] in ("A ", "B ", "C ", "D ", "E ")}
+    lines = results.splitlines()
+    status_col = next(line for line in lines if line.startswith("Run ")).index("Status")
+    rows = {line[:4].strip(): line for line in lines if line[:2] in ("A ", "B ", "C ", "D ", "E ")}
     for key in "ABCDE":
-        if " ok" not in rows.get(key, ""):
+        status = rows.get(key, "")[status_col:].split()
+        if not status or status[0] != "ok":
             problems.append(f"run {key} is not ok")
     for key in "ABCD":
         if "graphics not used" not in rows.get(key, ""):

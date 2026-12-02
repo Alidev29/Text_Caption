@@ -18,7 +18,7 @@ class Settings:
     gpu: bool
     vad_model: Path
     prompt: str | None = None
-    greedy: bool = False  # one guess per word instead of 5 (beam search): faster, maybe less exact
+    greedy: bool = False  # keep 1 candidate per token instead of 5 (beam search): faster, maybe less exact
 
 
 @dataclass
