@@ -4,6 +4,8 @@ name: compare
 on:
   push:
   workflow_dispatch:
+  release:
+    types: [published]  # a published (pre-)release gets the zip attached
 
 env:
   WHISPER_TAG: v1.9.6
@@ -76,6 +78,8 @@ jobs:
   windows:
     needs: dialect-model
     runs-on: windows-latest
+    permissions:
+      contents: write  # to attach the zip to a release
     timeout-minutes: 90
     env:
       PYTHONIOENCODING: utf-8
@@ -150,3 +154,10 @@ jobs:
           path: dist/TextCaption-compare.zip
           retention-days: 14
           compression-level: 0
+
+      - name: Attach the zip to the release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/TextCaption-compare.zip --clobber
