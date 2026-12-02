@@ -2,7 +2,7 @@
 
     python scripts/check_smoke.py "<clip>_compare"
 
-CI machines have no graphics chip, so graphics runs must fall back to the CPU and say so.
+CI machines have no graphics chip, so graphics runs (A-D) must fall back to the CPU and say so.
 """
 
 import sys
@@ -13,16 +13,15 @@ def main(folder: Path) -> int:
     results = (folder / "results.txt").read_text("utf-8")
     print(results)
     problems = []
-    rows = {line[:4].strip(): line for line in results.splitlines() if line[:2] in ("A ", "B ", "C ", "D ")}
-    for key in "ABD":
+    rows = {line[:4].strip(): line for line in results.splitlines() if line[:2] in ("A ", "B ", "C ", "D ", "E ")}
+    for key in "ABCDE":
         if " ok" not in rows.get(key, ""):
             problems.append(f"run {key} is not ok")
-    if " cpu " not in rows.get("B", ""):
-        problems.append("run B did not report cpu")
-    if "graphics not used" not in rows.get("A", ""):
-        problems.append("run A fell back to the CPU without saying so")
-    if "failed" in rows.get("C", ""):  # C may be skipped when no dialect model qualified
-        problems.append("run C failed")
+    for key in "ABCD":
+        if "graphics not used" not in rows.get(key, ""):
+            problems.append(f"run {key} fell back to the CPU without saying so")
+    if " cpu " not in rows.get("E", "") or "graphics not used" in rows.get("E", ""):
+        problems.append("run E did not report a plain cpu run")
     for srt in folder.glob("*.srt"):
         if srt.stat().st_size == 0:
             problems.append(f"{srt.name} is empty")

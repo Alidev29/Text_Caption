@@ -2,8 +2,10 @@
 
     Compare.cmd <clip>   (python -m textcaption.compare <clip> inside the unzipped folder)
 
-The owner reads the .md files, imports the .srt files into CapCut, and picks the run
-that writes their dialect best within 40 minutes per hour of audio.
+Round 2: the Gulf/Saudi model and turbo without a prompt are out (round 1 results).
+All runs use turbo with a prompt; they compare speed settings (beam search or greedy)
+and a prompt written with hamza and punctuation. The owner picks the fastest run that
+still writes their dialect well, within 40 minutes per hour of audio.
 """
 
 import re
@@ -18,13 +20,15 @@ from textcaption.audio import NoAudio, to_wav
 from textcaption.whisper import Settings, WhisperFailed, run
 
 TURBO = "ggml-large-v3-turbo-q8_0.bin"
-DIALECT = "ggml-dialect-q8_0.bin"
 VAD = "ggml-silero-v5.1.2.bin"
 LIMIT_MINUTES_PER_HOUR = 40
 
 # Written the way the owner speaks: Gulf Arabic with English words kept in Latin letters.
 # Whisper copies the style of its prompt, so this nudges it to do the same.
-MIXED_PROMPT = "هذا تسجيل باللهجة الخليجية فيه كلمات إنجليزية مثل meeting و project و deadline."
+PROMPT_1 = "هذا تسجيل باللهجة الخليجية فيه كلمات إنجليزية مثل meeting و project و deadline."
+# Same idea, with hamza and punctuation, so the text may come out with them too.
+# It avoids words from the owner's test clip, so it cannot "give away" the answer.
+PROMPT_2 = "هذا تسجيل باللهجة الخليجية، وفيه كلمات إنجليزية مثل meeting و project و deadline. أبغى أشرح الفكرة بشكل بسيط، إن شاء الله."
 
 
 @dataclass(frozen=True)
@@ -34,6 +38,7 @@ class Run:
     model_file: str
     gpu: bool
     prompt: str | None = None
+    greedy: bool = False
 
     @property
     def slug(self) -> str:
@@ -41,10 +46,12 @@ class Run:
 
 
 RUNS = [
-    Run("A", "turbo, graphics", TURBO, gpu=True),
-    Run("B", "turbo, CPU only", TURBO, gpu=False),
-    Run("C", "Gulf/Saudi model, graphics", DIALECT, gpu=True),
-    Run("D", "turbo, graphics, mixed-language prompt", TURBO, gpu=True, prompt=MIXED_PROMPT),
+    Run("A", "graphics, prompt 1, beam search", TURBO, gpu=True, prompt=PROMPT_1),  # round 1's best (D)
+    Run("B", "graphics, prompt 1, greedy", TURBO, gpu=True, prompt=PROMPT_1, greedy=True),
+    Run("C", "graphics, prompt 2, beam search", TURBO, gpu=True, prompt=PROMPT_2),
+    Run("D", "graphics, prompt 2, greedy", TURBO, gpu=True, prompt=PROMPT_2, greedy=True),
+    # The full app falls back to the CPU when the graphics chip fails: how fast is that?
+    Run("E", "CPU only, prompt 2, greedy", TURBO, gpu=False, prompt=PROMPT_2, greedy=True),
 ]
 
 
@@ -104,7 +111,7 @@ def _one_run(run_: Run, root: Path, wav: Path, work: Path, audio_seconds: float,
     model = root / "models" / run_.model_file
     if not model.exists():
         return RunReport(run_, "skipped: model not available")
-    settings = Settings(model, run_.gpu, root / "models" / VAD, run_.prompt)
+    settings = Settings(model, run_.gpu, root / "models" / VAD, run_.prompt, run_.greedy)
     try:
         return _transcribe_and_write(run_, root, settings, wav, work, audio_seconds, out, title, say)
     except WhisperFailed as exc:
@@ -159,7 +166,7 @@ def compare(clip: Path, root: Path, runs: list[Run] = RUNS, say=print) -> list[R
 
 def main(argv: list[str], root: Path) -> int:
     if not argv:
-        print("Drag a clip (2-3 minutes) onto Compare.cmd.")
+        print("Drag a clip (5-10 minutes) onto Compare.cmd.")
         return 2
     codes = []
     for raw in argv:  # several dropped clips: one after the other

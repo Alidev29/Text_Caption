@@ -102,3 +102,10 @@ def test_hidden_window_is_optional(fake_whisper, tmp_path):
     assert w._creationflags(hidden=False) == 0
     assert w._creationflags(hidden=True) == w.NO_WINDOW
     assert run(fake_whisper, S, tmp_path / "a.wav", tmp_path, hidden=False).device == "gpu"
+
+
+def test_greedy_uses_a_single_beam():
+    # whisper-cli uses beam search when the beam size is above 1 (its default is 5)
+    assert "-bs" not in command(Path("w.exe"), S, Path("a.wav"), Path("o"), 8)
+    cmd = command(Path("w.exe"), replace(S, greedy=True), Path("a.wav"), Path("o"), 8)
+    assert cmd[cmd.index("-bs") + 1] == "1"

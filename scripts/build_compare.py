@@ -1,10 +1,11 @@
 """Assemble the comparison package for Windows and zip it.
 
-    python scripts/build_compare.py --out dist --whisper-bin DIR --whisper-src DIR [--dialect DIR]
+    python scripts/build_compare.py --out dist --whisper-bin DIR --whisper-src DIR
 
 --whisper-bin: whisper-cli.exe and its DLLs (built with Vulkan as a loadable backend)
 --whisper-src: the whisper.cpp source checkout (for its licence)
---dialect:     the dialect-model artifact (ggml-dialect-q8_0.bin + SOURCE.txt), if any
+
+Round 2 ships turbo only: round 1 ruled out the Gulf/Saudi model (slower, more errors).
 """
 
 import argparse
@@ -123,7 +124,7 @@ def extract_ffmpeg(zip_path: Path, bin_dir: Path, licenses: Path) -> None:
     (licenses / "ffmpeg-source.txt").write_text(FFMPEG_SOURCE.format(url=FFMPEG[0]), encoding="utf-8")
 
 
-def build(out: Path, whisper_bin: Path, whisper_src: Path, dialect: Path | None) -> Path:
+def build(out: Path, whisper_bin: Path, whisper_src: Path) -> Path:
     cache = out / "cache"
     cache.mkdir(parents=True, exist_ok=True)
     pkg = out / "TextCaption-compare"
@@ -155,11 +156,6 @@ def build(out: Path, whisper_bin: Path, whisper_src: Path, dialect: Path | None)
     (licenses / "models.txt").write_text(
         "Whisper large-v3-turbo (OpenAI), MIT licence, whisper.cpp ggml conversion, 8-bit: "
         f"{FILES['turbo'][0]}\nSilero VAD v5.1.2, MIT licence: {FILES['vad'][0]}\n", encoding="utf-8")
-    if dialect and (dialect / "ggml-dialect-q8_0.bin").exists():
-        shutil.copy2(dialect / "ggml-dialect-q8_0.bin", models / "ggml-dialect-q8_0.bin")
-        for f in dialect.glob("*"):
-            if f.suffix != ".bin":
-                shutil.copy2(f, licenses / f"dialect-model-{f.name}")
 
     (pkg / "Compare.cmd").write_bytes(COMPARE_CMD.encode("ascii"))
     shutil.copy2(ROOT / "packaging" / "README-compare.txt", pkg / "README.txt")
@@ -186,9 +182,8 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--whisper-bin", type=Path, required=True)
     ap.add_argument("--whisper-src", type=Path, required=True)
-    ap.add_argument("--dialect", type=Path)
     args = ap.parse_args()
-    pkg = build(args.out, args.whisper_bin, args.whisper_src, args.dialect)
+    pkg = build(args.out, args.whisper_bin, args.whisper_src)
     make_zip(pkg, args.out / "TextCaption-compare.zip")
     return 0
 

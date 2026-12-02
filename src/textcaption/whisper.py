@@ -18,6 +18,7 @@ class Settings:
     gpu: bool
     vad_model: Path
     prompt: str | None = None
+    greedy: bool = False  # one guess per word instead of 5 (beam search): faster, maybe less exact
 
 
 @dataclass
@@ -40,6 +41,8 @@ def command(exe: Path, s: Settings, wav: Path, out_prefix: Path, threads: int) -
            "--vad", "-vm", str(s.vad_model)]  # skip silence and music: no invented text
     if not s.gpu:
         cmd.append("-ng")
+    if s.greedy:
+        cmd += ["-bs", "1"]  # beam size 1 = greedy decoding
     if s.prompt:
         # Without --carry-initial-prompt the prompt only helps the first minute or so.
         cmd += ["--prompt", s.prompt, "--carry-initial-prompt"]
