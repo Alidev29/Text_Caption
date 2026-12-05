@@ -8,6 +8,7 @@ MAX_CHARS = 42      # characters per caption line
 MAX_SECONDS = 6.0   # longest time one line stays on screen
 PAUSE = 0.6         # a silence this long (seconds) always starts a new line
 PUNCTUATION = ".!?,;:،؟؛…"
+SENTENCE_END = ".!?؟…"  # a word ending with one of these closes a sentence: it never leads on
 
 # Words that lead into what comes next: a line never ends with one (the owner's list).
 # Arabic written without hamza (is_connector removes it before comparing); English in lower case.
@@ -21,7 +22,9 @@ _HAMZA = str.maketrans("أإآ", "ااا")
 
 
 def is_connector(text: str) -> bool:
-    """"أو", "إلى", "لأن،", "The" count; "وممكن", "مثلا", "in" don't (whole words only)."""
+    """"أو", "إلى", "لأن،", "The" count; "وممكن", "مثلا", "in", "من؟" don't (whole words only)."""
+    if text.endswith(tuple(SENTENCE_END)):
+        return False
     return text.strip(PUNCTUATION).translate(_HAMZA).lower() in CONNECTORS
 
 
@@ -33,13 +36,21 @@ def _line(words: list[Word]) -> Line:
     return Line(words[0].start, words[-1].end, _text(words))
 
 
-def _close(current: list[Word], lines: list[Line]) -> list[Word]:
-    """Add current as a line, minus its trailing connector words ("او", "لكن في"...),
-    which are returned to start the next line. A line of connectors only stays as it is."""
+def _fits(line: list[Word], word: Word) -> bool:
+    """Can word join line? Not after a silence, not past 42 characters or 6 seconds."""
+    return (word.start - line[-1].end < PAUSE
+            and len(_text(line + [word])) <= MAX_CHARS
+            and word.end - line[0].start <= MAX_SECONDS)
+
+
+def _close(current: list[Word], nxt: Word, lines: list[Line]) -> list[Word]:
+    """Add current as a line, minus its trailing connector words ("او", "لكن في"...), which
+    start the next line together with nxt. They stay put if the line is connectors only, or
+    if they could not sit with nxt (a silence between them, or too long)."""
     keep = len(current)
     while keep > 0 and is_connector(current[keep - 1].text):
         keep -= 1
-    if keep == 0:
+    if keep == 0 or (keep < len(current) and not _fits(current[keep:], nxt)):
         keep = len(current)
     lines.append(_line(current[:keep]))
     return current[keep:]
@@ -49,16 +60,12 @@ def split_lines(words: list[Word]) -> list[Line]:
     lines: list[Line] = []
     current: list[Word] = []
     for word in words:
-        if current and (
-            word.start - current[-1].end >= PAUSE
-            or len(_text(current + [word])) > MAX_CHARS
-            or word.end - current[0].start > MAX_SECONDS
-        ):
-            current = _close(current, lines)  # moved words count toward the new line
+        # After the end of a sentence or clause, break once the line is at least half full.
+        after_punctuation = bool(current) and current[-1].text[-1] in PUNCTUATION \
+            and len(_text(current)) >= MAX_CHARS // 2
+        if current and (after_punctuation or not _fits(current, word)):
+            current = _close(current, word, lines)  # moved words count toward the new line
         current.append(word)
-        # End of a sentence or clause: break there once the line is at least half full.
-        if word.text[-1] in PUNCTUATION and len(_text(current)) >= MAX_CHARS // 2:
-            current = _close(current, lines)
     if current:
         lines.append(_line(current))
     # Word times can overlap slightly; a line must be gone before the next one shows.
