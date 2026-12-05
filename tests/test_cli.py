@@ -388,3 +388,11 @@ def test_stop_toast_still_lists_earlier_failures(app, ffmpeg, monkeypatch):
     monkeypatch.setattr(cli, "transcribe_file", fail_then_stop)
     cli.main(["--output", "srt", str(clip), str(second)])
     assert toasts[-1][0] == "تم الإيقاف\nتعذّرت معالجة 1: درس 1.mp3 (لا يوجد صوت في الملف)"
+
+
+def test_folder_mode_copes_with_unusual_digits_in_names(tmp_path):
+    for name in ("x1²2.mp3", "درس ٢.mp3", "درس ١٠.mp3"):
+        (tmp_path / name).write_bytes(b"x")
+    names = [Path(j.path).name for j in cli._folder_jobs(tmp_path, "srt", tmp_path / "home")]
+    assert sorted(names) == sorted(["x1²2.mp3", "درس ٢.mp3", "درس ١٠.mp3"])
+    assert names.index("درس ٢.mp3") < names.index("درس ١٠.mp3")
