@@ -1,24 +1,28 @@
 """One file → its .srt and/or .md: audio out with ffmpeg, words from whisper-cli, then the text files.
 
-The graphics chip is tried first. If whisper-cli fails on it, the same file is redone on the CPU
-and the failure is remembered (gpustate), so the next files don't wait for it to fail again.
+The graphics chip is tried first. If whisper-cli fails on it, the words it heard before failing are
+kept and only the rest of the file is done on the CPU. The failure is remembered (gpustate), so the
+next files don't wait for it to fail again.
 """
 
 import errno
 import logging
 import shutil
+import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
 from textcaption import captions, gpustate, markdown, outputs, srt
 from textcaption.align import ScriptMismatch
-from textcaption.audio import NoAudio, to_wav
+from textcaption.audio import NoAudio, cut_wav, to_wav, wav_seconds
 from textcaption.outputs import CannotWrite
 from textcaption.prefs import Prefs
 from textcaption.script import ScriptUnreadable
 from textcaption.tools import ToolMissing, Tools
 from textcaption.whisper import RunResult, Settings, Stopped, WhisperFailed, run
+from textcaption.whisperjson import Transcript, parse_segments
+from textcaption.words import Word
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +34,9 @@ VAD = "ggml-silero-v5.1.2.bin"
 # Whisper copies the style of its prompt: Gulf Arabic with English words kept in Latin letters.
 PROMPT = "هذا تسجيل باللهجة الخليجية، وفيه أحيانًا كلمات إنجليزية، مثل: meeting و project و deadline."
 
+
+# After a graphics failure this close to the end, the CPU is not started for what is left.
+MIN_REST_SECONDS = 1.0
 
 # How ffmpeg says "disk full" on Linux and on Windows.
 NO_SPACE = ("No space left", "There is not enough space")
@@ -43,20 +50,41 @@ def heard_words(tools: Tools, settings: Settings, wav: Path, work: Path, home: P
            on_progress: Callable[[int], None], on_cpu_fallback: Callable[[], None],
            should_stop: Callable[[], bool] | None = None, always_try_gpu: bool = False) -> RunResult:
     """always_try_gpu: ignore a remembered failure (the model comparison tries each model)."""
-    gpu_error = None
-    if always_try_gpu or gpustate.gpu_allowed(home):
-        try:
-            return run(tools.whisper_cli, settings, wav, work, on_progress=on_progress, should_stop=should_stop)
-        except WhisperFailed as exc:
-            log.warning("graphics chip failed, redoing on the CPU: %s", exc)
-            gpu_error = str(exc)
-            on_cpu_fallback()
-    result = run(tools.whisper_cli, replace(settings, gpu=False), wav, work, on_progress=on_progress,
-                 should_stop=should_stop)
-    if gpu_error:  # only now is it clear the graphics chip was the problem
-        gpustate.remember_failure(home, gpu_error)
-        result.graphics_failed = True
-    return result
+    if not (always_try_gpu or gpustate.gpu_allowed(home)):
+        return _cpu_run(tools, settings, wav, work, on_progress, should_stop)
+    t0 = time.perf_counter()
+    try:
+        return run(tools.whisper_cli, settings, wav, work, on_progress=on_progress, should_stop=should_stop)
+    except WhisperFailed as exc:
+        log.warning("graphics chip failed after %d live segments, going on with the CPU: %s", len(exc.heard), exc)
+        gpu_error, heard = str(exc), exc.heard
+        on_cpu_fallback()
+    # Keep what the graphics chip heard; the CPU starts where its last word ended.
+    cut = max((seg["offsets"]["to"] for seg in heard), default=0) / 1000
+    before = parse_segments(heard).words
+    total = wav_seconds(wav)
+    if heard and total - cut < MIN_REST_SECONDS:  # it failed at the very end: nothing worth a CPU run
+        log.info("graphics chip failed %.1f s before the end; keeping what it heard", total - cut)
+        return RunResult(Transcript("", before), time.perf_counter() - t0, "gpu", graphics_failed=True)
+    rest = cut_wav(wav, work / "rest.wav", cut) if heard else wav
+    done = int(cut / total * 100) if total > 0 else 0
+
+    def rest_progress(percent: int) -> None:  # the CPU's 0-100 % covers only the part after the cut
+        on_progress(done + (100 - done) * percent // 100)
+
+    result = _cpu_run(tools, settings, rest, work, rest_progress, should_stop)
+    gpustate.remember_failure(home, gpu_error)  # only now is it clear the graphics chip was the problem
+    after = [Word(w.start + cut, w.end + cut, w.text) for w in result.transcript.words]
+    log.info("resumed on the CPU at %.1f s: %d words before, %d after", cut, len(before), len(after))
+    # Whisper's own timings cover only the CPU part, so the whole wall time is counted instead.
+    return RunResult(Transcript(result.transcript.language, before + after), time.perf_counter() - t0,
+                     result.device, graphics_failed=True)
+
+
+def _cpu_run(tools: Tools, settings: Settings, wav: Path, work: Path, on_progress: Callable[[int], None],
+             should_stop: Callable[[], bool] | None) -> RunResult:
+    return run(tools.whisper_cli, replace(settings, gpu=False), wav, work, on_progress=on_progress,
+               should_stop=should_stop)
 
 
 def timing_line(name: str, result: RunResult, audio_seconds: float) -> str:

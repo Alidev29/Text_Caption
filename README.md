@@ -28,7 +28,7 @@
 | 🗣️ **لهجة وإنجليزي مخلوط** | يفهم اللهجة الخليجية والفصحى والإنجليزي، ويكتب الكلمات الإنجليزية بحروفها الإنجليزية (meeting مو "ميتنق"). |
 | ✂️ **سطور مرتبة** | السطر ما يتعدى 42 حرف، وما ينتهي بكلمة ربط مثل "او" أو "لكن" أو "and": تنتقل للسطر اللي بعده. |
 | 🔒 **خصوصية كاملة** | كل المعالجة على جهازك. ولا ملف يطلع للإنترنت. |
-| ⚡ **يستخدم كرت الشاشة** | يشتغل على كرت الشاشة (حتى المدمج) لو موجود، ولو ما اشتغل يكمل على المعالج تلقائيًا ويعطيك إشعار. |
+| ⚡ **يستخدم كرت الشاشة** | يشتغل على كرت الشاشة (حتى المدمج) لو موجود، ولو تعطل يكمل على المعالج من مكان ما وقف (ما يعيد اللي خلص) ويعطيك إشعار. |
 | 🛡️ **ما يكتب فوق ملفاتك** | لو عندك `درس.srt` عدّلته، الجديد يطلع باسم `درس (2).srt`. |
 | 📚 **عدة ملفات** | اختر حتى 15 ملف مرة وحدة، وتنعالج واحد بعد الثاني مع إشعارات بالتقدم. |
 | 🔇 **ما يخترع كلام** | يتجاهل الصمت والموسيقى، ولو ما فيه كلام يقول لك بدل ما يكتب شيء غلط. |
@@ -95,7 +95,7 @@ no internet, no subscription, nothing uploaded.
 | 🗣️ **Dialect and mixed English** | Gulf dialect, MSA and English; English words stay in Latin letters. |
 | ✂️ **Tidy lines** | At most 42 characters per line, and no line ends with a connector word ("او", "لكن", "and", "the"…); it moves to the next line. |
 | 🔒 **Private** | All processing happens on your PC. No file ever leaves it. |
-| ⚡ **Uses the graphics chip** | Runs on the graphics chip (integrated ones too) through Vulkan, and falls back to the CPU by itself, with a notification. |
+| ⚡ **Uses the graphics chip** | Runs on the graphics chip (integrated ones too) through Vulkan. If it fails, the CPU carries on from where it stopped (the part already done is kept), with a notification. |
 | 🛡️ **Never overwrites** | If you already have `lesson.srt` (maybe edited), the new one is `lesson (2).srt`. |
 | 📚 **Several files** | Select up to 15 files at once; they are done one after another, with progress notifications. |
 | 🔇 **No invented text** | Silence and music are skipped; a file with no speech gets a notification, not made-up words. |

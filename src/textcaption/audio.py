@@ -35,3 +35,15 @@ def to_wav(ffmpeg: str, src: Path, dst: Path) -> float:
             raise NoAudio(str(src))
         raise RuntimeError(err.strip()[-500:] or f"ffmpeg exit code {result.returncode}")
     return wav_seconds(dst)
+
+
+def cut_wav(src: Path, dst: Path, start: float) -> Path:
+    """dst = src from `start` seconds to the end (empty if start is past the end)."""
+    with wave.open(str(src)) as w:
+        w.setpos(min(w.getnframes(), int(start * w.getframerate())))
+        frames = w.readframes(w.getnframes())  # whatever is left after setpos
+        params = w.getparams()
+    with wave.open(str(dst), "wb") as out:
+        out.setparams(params)
+        out.writeframes(frames)
+    return dst

@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 
 from textcaption.whisper import (Settings, Stopped, WhisperFailed, command, default_threads, progress_from_line,
-                                 device_from_log, run, timings)
+                                 device_from_log, run, segment_from_line, timings)
+from textcaption.whisperjson import parse_segments
 
 S = Settings(Path("m.bin"), gpu=True, vad_model=Path("v.bin"))
 
@@ -166,3 +167,41 @@ def test_stop_also_closes_programs_whisper_started(tmp_path, monkeypatch):
     with pytest.raises(Stopped):
         run(exe, S, tmp_path / "a.wav", tmp_path, should_stop=lambda: time.perf_counter() - t0 > 0.5)
     assert time.perf_counter() - t0 < 5
+
+
+def test_segment_from_line_reads_whisper_cli_live_words():
+    seg = segment_from_line("[01:02:03.450 --> 01:02:04.000]   meeting\r\n")
+    assert seg == {"text": " meeting", "offsets": {"from": 3723450, "to": 3724000}}
+    assert segment_from_line("[00:00:00.000 --> 00:00:00.320]  مرحبا\n")["text"] == "مرحبا"
+    assert segment_from_line("whisper_print_progress_callback: progress =  35%\n") is None
+    assert segment_from_line("\n") is None
+
+
+def test_live_words_match_the_json(fake_whisper, tmp_path):
+    r = run(fake_whisper, S, tmp_path / "a.wav", tmp_path)
+    assert parse_segments(r.heard).words == r.transcript.words
+
+
+def test_failed_run_keeps_the_words_heard_before_it_failed(fake_whisper, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_JSON", str(Path(__file__).parent / "data" / "whisper_gpu_part.json"))
+    monkeypatch.setenv("FAKE_WHISPER_FAIL", "gpu-mid")
+    monkeypatch.setenv("FAKE_WHISPER_HEARD", "2")
+    with pytest.raises(WhisperFailed) as err:
+        run(fake_whisper, S, tmp_path / "a.wav", tmp_path)
+    assert [w.text for w in parse_segments(err.value.heard).words] == ["واحد", "اثنين"]
+
+
+def test_failure_with_nothing_heard_keeps_nothing(fake_whisper, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_FAIL", "1")
+    with pytest.raises(WhisperFailed) as err:
+        run(fake_whisper, S, tmp_path / "a.wav", tmp_path)
+    assert err.value.heard == []
+
+
+def test_failure_message_leaves_out_the_words(fake_whisper, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_JSON", str(Path(__file__).parent / "data" / "whisper_gpu_part.json"))
+    monkeypatch.setenv("FAKE_WHISPER_FAIL", "gpu-mid")
+    monkeypatch.setenv("FAKE_WHISPER_HEARD", "2")
+    with pytest.raises(WhisperFailed) as err:
+        run(fake_whisper, S, tmp_path / "a.wav", tmp_path)
+    assert "device lost" in str(err.value) and "-->" not in str(err.value)

@@ -8,6 +8,7 @@ import pytest
 from conftest import make_media
 from textcaption.audio import wav_seconds
 from textcaption.whisper import Settings, run
+from textcaption.whisperjson import parse_segments
 
 pytestmark = pytest.mark.whisper
 
@@ -31,6 +32,8 @@ def test_real_whisper_on_speech_sample(real, tmp_path):
     assert len(words) > 5
     starts = [w.start for w in words]
     assert starts == sorted(starts) and words[-1].end <= wav_seconds(sample) + 0.5
+    # The words printed while it works are what is kept if the graphics chip fails midway.
+    assert parse_segments(r.heard).words == words
 
 
 def test_real_whisper_silence_gives_no_words(real, ffmpeg, tmp_path):

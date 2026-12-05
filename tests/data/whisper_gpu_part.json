@@ -1,0 +1,6 @@
+{"result": {"language": "ar"}, "transcription": [
+ {"text": " واحد", "offsets": {"from": 0, "to": 500}},
+ {"text": " اثنين", "offsets": {"from": 600, "to": 1000}},
+ {"text": " ثلاثة", "offsets": {"from": 1200, "to": 1500}},
+ {"text": " أربعة", "offsets": {"from": 1800, "to": 2400}}
+]}
