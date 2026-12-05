@@ -230,3 +230,31 @@ def test_line_length_setting_reaches_the_captions(app):
     assert cli.main(["--output", "srt", str(clip)]) == 0
     lines = [l for l in clip.with_suffix(".srt").read_text("utf-8").splitlines() if l and "-->" not in l and not l.isdigit()]
     assert lines and all(len(l) <= 20 for l in lines)
+
+
+@pytest.mark.ffmpeg
+def test_a_folder_does_its_new_media_files_in_name_order(app, ffmpeg):
+    tmp, toasts, clip = app
+    folder = clip.parent
+    make_media(ffmpeg, folder / "درس 2.mp3", "-f", "lavfi", "-i", "sine=duration=2")
+    (folder / "ملاحظات.txt").write_text("x", encoding="utf-8")
+    (folder / "قديم.mp3").write_bytes(b"x")
+    (folder / "قديم.srt").write_text("done before", encoding="utf-8")  # already done: skipped
+    sub = folder / "مجلد داخلي"
+    sub.mkdir()
+    make_media(ffmpeg, sub / "داخلي.mp3", "-f", "lavfi", "-i", "sine=duration=2")
+    assert cli.main(["--output", "srt", str(folder)]) == 0
+    assert (folder / "درس 1.srt").exists() and (folder / "درس 2.srt").exists()
+    assert (folder / "قديم.srt").read_text("utf-8") == "done before" and not (folder / "قديم (2).srt").exists()
+    assert not (sub / "داخلي.srt").exists()
+    starts = [m for m, _ in toasts if m.startswith("جارٍ استخراج النص")]
+    assert starts == ["جارٍ استخراج النص: درس 1.mp3", "جارٍ استخراج النص: درس 2.mp3"]
+
+
+def test_a_folder_with_nothing_new_says_so(env):
+    tmp, toasts = env
+    folder = tmp / "فاضي"
+    folder.mkdir()
+    (folder / "a.txt").write_text("x", encoding="utf-8")
+    assert cli.main(["--output", "both", str(folder)]) == 0
+    assert toasts == [("ما فيه ملفات جديدة في المجلد", None)]

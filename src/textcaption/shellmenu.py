@@ -7,6 +7,7 @@ from pathlib import Path
 from textcaption.formats import SUPPORTED_EXTS
 
 BASE = r"Software\Classes\SystemFileAssociations\{ext}\shell\TextCaption"
+FOLDER_BASE = r"Software\Classes\Directory\shell\TextCaption"  # right-click a folder
 MENU_TITLE = "استخراج النص"
 # (value of --output, label) in menu order; all three take the same time, only the files differ
 ITEMS = [("srt", "كابشن (srt)"), ("md", "نص للقراءة (md)"), ("both", "الاثنين")]
@@ -31,21 +32,27 @@ def menu_entries(launcher: Path | list[Path]) -> list[RegValue]:
     entries = []
     for ext in sorted(SUPPORTED_EXTS):
         base = BASE.format(ext=ext)
-        entries += [
-            RegValue(base, "MUIVerb", MENU_TITLE),
-            RegValue(base, "SubCommands", ""),
-            RegValue(base, "Icon", f"{exe},0"),
-        ]
-        for i, (output, label) in enumerate(ITEMS):
-            item = f"{base}\\shell\\{i + 1}{output}"  # the number keeps Explorer's order
-            entries += [
-                RegValue(item, "MUIVerb", label),
-                RegValue(item + "\\command", "", f'{prefix} --output {output} "%1"'),
-            ]
+        entries += _submenu(base, exe, prefix)
         settings = f"{base}\\shell\\{len(ITEMS) + 1}settings"  # last: opens settings.txt
         entries += [
             RegValue(settings, "MUIVerb", "الإعدادات"),
             RegValue(settings + "\\command", "", f"{prefix} --settings"),
+        ]
+    return entries + _submenu(FOLDER_BASE, exe, prefix)  # "%1" is then the folder
+
+
+def _submenu(base: str, exe: Path, prefix: str) -> list[RegValue]:
+    """استخراج النص ▸ the three choices, under one registry key."""
+    entries = [
+        RegValue(base, "MUIVerb", MENU_TITLE),
+        RegValue(base, "SubCommands", ""),
+        RegValue(base, "Icon", f"{exe},0"),
+    ]
+    for i, (output, label) in enumerate(ITEMS):
+        item = f"{base}\\shell\\{i + 1}{output}"  # the number keeps Explorer's order
+        entries += [
+            RegValue(item, "MUIVerb", label),
+            RegValue(item + "\\command", "", f'{prefix} --output {output} "%1"'),
         ]
     return entries
 
@@ -89,3 +96,4 @@ def uninstall() -> None:
 
     for ext in SUPPORTED_EXTS:
         _delete_tree(winreg, winreg.HKEY_CURRENT_USER, BASE.format(ext=ext))
+    _delete_tree(winreg, winreg.HKEY_CURRENT_USER, FOLDER_BASE)

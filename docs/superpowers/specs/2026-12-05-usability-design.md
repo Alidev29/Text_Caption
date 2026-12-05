@@ -35,3 +35,13 @@ time, without stopping (owner: "ابدا ولا توقف"). Agreed order:
   - Yes/no accepts نعم/لا/yes/no/true/false/1/0.
 - Read at the start of every file, so a change applies to the next file.
 - A wrong value falls back to its default and is noted in log.txt; it never stops a job.
+
+## 3. Right-click a folder (builder's calls)
+
+- Right-click a folder → **استخراج النص** → the same three choices (srt, md, both).
+  Registered under `HKCU\Software\Classes\Directory\shell\TextCaption`; uninstall removes it.
+- Only the audio/video files directly in that folder are done (not subfolders, which could
+  hold far more than intended), in name order, through the normal queue.
+- Files that already have the chosen output (e.g. `درس 1.srt` for srt) are skipped, so the
+  folder can be right-clicked again after adding new lectures without making "(2)" copies.
+- A folder with nothing to do gets a toast: `ما فيه ملفات جديدة في المجلد`.

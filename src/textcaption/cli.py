@@ -321,6 +321,12 @@ def _main(argv: list[str]) -> int:
 
     rejected: list[tuple[str, str]] = []
     jobs: list[Job] = []
+    if len(args.paths) == 1 and Path(args.paths[0]).is_dir():  # right-clicked a folder
+        jobs = _folder_jobs(Path(args.paths[0]), args.output)
+        if not jobs:
+            notify.notify(notify.TITLE, "ما فيه ملفات جديدة في المجلد")
+            return 0
+        return _run_queue(jobs, [])
     for raw in args.paths:
         path = Path(raw)
         if not path.is_file():
@@ -332,6 +338,16 @@ def _main(argv: list[str]) -> int:
     for raw, reason in rejected:
         log.warning("rejected %s: %s", raw, reason)
     return _run_queue(jobs, rejected)
+
+
+def _folder_jobs(folder: Path, output: str) -> list[Job]:
+    """The audio/video files directly in folder, in name order, minus those already done."""
+    jobs = []
+    for path in sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_EXTS):
+        if all(path.with_suffix(f".{kind}").exists() for kind in KINDS[output]):
+            continue  # right-clicking the folder again must not make "(2)" copies
+        jobs.append(Job(str(path.resolve()), output))
+    return jobs
 
 
 def _run_queue(jobs: list[Job], rejected: list[tuple[str, str]]) -> int:

@@ -6,7 +6,7 @@ import pytest
 
 from textcaption import cli
 from textcaption.formats import SUPPORTED_EXTS
-from textcaption.shellmenu import BASE, MENU_TITLE, install, menu_entries, uninstall
+from textcaption.shellmenu import BASE, FOLDER_BASE, MENU_TITLE, install, menu_entries, uninstall
 
 LAUNCHER = [Path(r"C:\P\python\pythonw.exe"), Path(r"C:\P\app\run.py")]
 
@@ -33,7 +33,7 @@ def test_submenu_items_in_order_with_their_output():
 def test_menu_covers_every_extension():
     keys = [e.key for e in menu_entries(LAUNCHER) if e.name == "MUIVerb" and e.value == MENU_TITLE]
     assert MENU_TITLE == "استخراج النص"
-    assert sorted(keys) == sorted(BASE.format(ext=ext) for ext in SUPPORTED_EXTS)
+    assert sorted(keys) == sorted([BASE.format(ext=ext) for ext in SUPPORTED_EXTS] + [FOLDER_BASE])
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="non-Windows behaviour")
@@ -63,3 +63,13 @@ def test_install_uninstall_roundtrip_in_registry():
     with pytest.raises(FileNotFoundError):
         winreg.OpenKey(winreg.HKEY_CURRENT_USER, BASE.format(ext=".wav"))
     uninstall()  # second uninstall is a no-op
+
+
+def test_folders_get_the_same_three_choices():
+    entries = menu_entries(LAUNCHER)
+    labels = [e.value for e in entries if e.key.startswith(FOLDER_BASE + "\\shell\\") and e.name == "MUIVerb"]
+    assert FOLDER_BASE == r"Software\Classes\Directory\shell\TextCaption"
+    assert labels == ["كابشن (srt)", "نص للقراءة (md)", "الاثنين"]
+    assert _values(entries, FOLDER_BASE + r"\shell\1srt\command") == [
+        r'"C:\P\python\pythonw.exe" "C:\P\app\run.py" --output srt "%1"'
+    ]
