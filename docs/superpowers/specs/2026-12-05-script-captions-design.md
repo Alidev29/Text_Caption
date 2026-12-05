@@ -13,7 +13,8 @@ written. It must be **faster** than the normal transcription.
 - Select one video or audio file **and** one `.txt` script together in Explorer → right-click
   → **إرسال إلى (Send to) ← كابشن من سكربت** → `<media name>.srt` appears next to the media.
   The two files may have different names (owner).
-- Caption text is the script's text, exactly as written (spelling, hamza, punctuation).
+- Caption text is the script's text, exactly as written (spelling, hamza, punctuation),
+  except notes in square brackets `[ ]`, which are left out.
 - Script sentences the owner skipped while recording are **left out** of the captions (owner).
 - Speech that is not in the script gets **no captions** (owner): the text comes only from the script.
 - Noticeably faster than the normal mode (which takes about 33 min per hour of speech).
@@ -117,8 +118,15 @@ in the script always starts a new caption line).
 
 ## Notes in the script
 
-The owner mostly writes no notes (headings, "(لقطة شاشة)", brackets) in scripts, so the
-script text is used exactly as written; there is no rule that drops bracketed text (owner).
+Notes the owner does not say (e.g. "[لقطة شاشة للروبوت]") go in **square brackets**
+(owner asked for one bracket type; the builder picked `[ ]`, rare in ordinary Arabic text).
+Text inside `[ ]` is removed before matching and never appears in the captions. Round
+brackets `( )` are ordinary script text and stay.
+
+```
+script:   اليوم بتكلم عن الروبوتات [لقطة شاشة للروبوت] وكيف تشتغل
+caption:  اليوم بتكلم عن الروبوتات وكيف تشتغل
+```
 
 ## Speed
 
