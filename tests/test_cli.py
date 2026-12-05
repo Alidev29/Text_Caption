@@ -212,3 +212,21 @@ def test_failure_toast_opens_nothing(env):
     tmp, toasts = env
     assert cli.main([str(tmp / "nothing.mp3")]) == 1
     assert cli._opened[-1] is None
+
+
+def test_settings_item_creates_and_opens_the_file(env, monkeypatch):
+    tmp, toasts = env
+    opened = []
+    monkeypatch.setattr(cli, "_open_in_notepad", opened.append)
+    assert cli.main(["--settings"]) == 0
+    assert opened == [tmp / "home" / "settings.txt"] and opened[0].exists()
+
+
+@pytest.mark.ffmpeg
+def test_line_length_setting_reaches_the_captions(app):
+    tmp, toasts, clip = app
+    (tmp / "home").mkdir(exist_ok=True)
+    (tmp / "home" / "settings.txt").write_text("line_length = 20\n", encoding="utf-8")
+    assert cli.main(["--output", "srt", str(clip)]) == 0
+    lines = [l for l in clip.with_suffix(".srt").read_text("utf-8").splitlines() if l and "-->" not in l and not l.isdigit()]
+    assert lines and all(len(l) <= 20 for l in lines)

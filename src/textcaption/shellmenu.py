@@ -42,6 +42,11 @@ def menu_entries(launcher: Path | list[Path]) -> list[RegValue]:
                 RegValue(item, "MUIVerb", label),
                 RegValue(item + "\\command", "", f'{prefix} --output {output} "%1"'),
             ]
+        settings = f"{base}\\shell\\{len(ITEMS) + 1}settings"  # last: opens settings.txt
+        entries += [
+            RegValue(settings, "MUIVerb", "الإعدادات"),
+            RegValue(settings + "\\command", "", f"{prefix} --settings"),
+        ]
     return entries
 
 

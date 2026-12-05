@@ -154,3 +154,11 @@ def test_gpu_is_not_blamed_when_the_cpu_fails_too(clip, tools, models, home, wor
     with pytest.raises(WhisperFailed):
         transcribe_file(clip, ("srt",), tools, models, home, work)
     assert gpu_allowed(home)
+
+
+@pytest.mark.ffmpeg
+def test_fast_setting_uses_greedy_decoding(clip, tools, models, home, work, log):
+    from textcaption.prefs import Prefs
+    transcribe_file(clip, ("srt",), tools, models, home, work, prefs=Prefs(fast=True))
+    call = _calls(log)[0]
+    assert call[call.index("-bs") + 1] == "1"

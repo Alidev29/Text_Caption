@@ -15,6 +15,7 @@ from textcaption import captions, gpustate, markdown, outputs, srt
 from textcaption.align import ScriptMismatch
 from textcaption.audio import NoAudio, to_wav
 from textcaption.outputs import CannotWrite
+from textcaption.prefs import Prefs
 from textcaption.script import ScriptUnreadable
 from textcaption.tools import ToolMissing, Tools
 from textcaption.whisper import RunResult, Settings, WhisperFailed, run
@@ -54,7 +55,7 @@ def heard_words(tools: Tools, settings: Settings, wav: Path, work: Path, home: P
 
 def transcribe_file(src: Path, kinds: tuple[str, ...], tools: Tools, models: Path, home: Path, work: Path,
                     on_progress: Callable[[int], None] = lambda p: None,
-                    on_cpu_fallback: Callable[[], None] = lambda: None) -> dict[str, Path]:
+                    on_cpu_fallback: Callable[[], None] = lambda: None, prefs: Prefs = Prefs()) -> dict[str, Path]:
     """kinds: ("srt",), ("md",) or ("srt", "md"). Returns the files written next to src."""
     for name in (MODEL, VAD):
         if not (models / name).is_file():
@@ -64,13 +65,14 @@ def transcribe_file(src: Path, kinds: tuple[str, ...], tools: Tools, models: Pat
     try:
         wav = work / "audio.wav"
         to_wav(str(tools.ffmpeg), src, wav)
-        settings = Settings(models / MODEL, True, models / VAD, PROMPT)  # beam search (whisper-cli default)
+        # beam search (whisper-cli's default), or greedy when the owner chose "fast"
+        settings = Settings(models / MODEL, True, models / VAD, PROMPT, greedy=prefs.fast)
         words = heard_words(tools, settings, wav, work, home, on_progress, on_cpu_fallback).transcript.words
         if not words:
             raise NoSpeech()
         texts = {}
         if "srt" in kinds:
-            texts["srt"] = srt.render(captions.split_lines(words))
+            texts["srt"] = srt.render(captions.split_lines(words, prefs.line_length))
         if "md" in kinds:
             texts["md"] = markdown.render(src.stem, markdown.paragraphs(words))
         return outputs.write_outputs(src, texts)

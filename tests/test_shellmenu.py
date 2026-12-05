@@ -19,7 +19,10 @@ def test_submenu_items_in_order_with_their_output():
     entries = menu_entries(LAUNCHER)
     base = BASE.format(ext=".mp4")
     labels = [e.value for e in entries if e.key.startswith(base + "\\shell\\") and e.name == "MUIVerb"]
-    assert labels == ["كابشن (srt)", "نص للقراءة (md)", "الاثنين"]
+    assert labels == ["كابشن (srt)", "نص للقراءة (md)", "الاثنين", "الإعدادات"]
+    assert _values(entries, base + r"\shell\4settings\command") == [
+        r'"C:\P\python\pythonw.exe" "C:\P\app\run.py" --settings'
+    ]
     assert _values(entries, base + r"\shell\2md\command") == [
         r'"C:\P\python\pythonw.exe" "C:\P\app\run.py" --output md "%1"'
     ]

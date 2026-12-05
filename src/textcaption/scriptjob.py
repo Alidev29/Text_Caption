@@ -14,6 +14,7 @@ from textcaption import outputs, srt
 from textcaption.align import ScriptMismatch, align_report
 from textcaption.audio import to_wav
 from textcaption.captions import script_lines
+from textcaption.prefs import Prefs
 from textcaption.script import read_script, script_words
 from textcaption.tools import ToolMissing, Tools
 from textcaption.transcribe import VAD, heard_words
@@ -42,7 +43,7 @@ def _timing_line(name: str, result: RunResult, audio_seconds: float, share: floa
 
 def caption_from_script(media: Path, script_path: Path, tools: Tools, models: Path, home: Path, work: Path,
                         on_progress: Callable[[int], None] = lambda p: None,
-                        on_cpu_fallback: Callable[[], None] = lambda: None) -> list[Path]:
+                        on_cpu_fallback: Callable[[], None] = lambda: None, prefs: Prefs = Prefs()) -> list[Path]:
     """Write <media stem>.srt (or one per model, plus a timing file) and return the files written."""
     present = {name: models / f for name, f in SCRIPT_MODELS.items() if (models / f).is_file()}
     if not present or not (models / VAD).is_file():
@@ -57,7 +58,7 @@ def caption_from_script(media: Path, script_path: Path, tools: Tools, models: Pa
         texts, timing, mismatch = {}, [], None
         for name, model in present.items():
             # beam search (whisper-cli's default), no prompt: the script is matched afterwards
-            settings = Settings(model, True, models / VAD, language=language)
+            settings = Settings(model, True, models / VAD, language=language, greedy=prefs.fast)
             result = heard_words(tools, settings, wav, work, home, on_progress, on_cpu_fallback)
             try:
                 report = align_report(words, result.transcript.words)
@@ -67,7 +68,7 @@ def caption_from_script(media: Path, script_path: Path, tools: Tools, models: Pa
                 mismatch = exc
                 continue
             log.info("%s: %.0f%% of the script's longer words matched", name, report.matched_share * 100)
-            texts[name] = srt.render(script_lines(report.timed))
+            texts[name] = srt.render(script_lines(report.timed, prefs.line_length))
             timing.append(_timing_line(name, result, audio_seconds, report.matched_share))
         if not texts:
             raise mismatch

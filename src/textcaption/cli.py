@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
-from textcaption import gpustate, notify, outputs, paths, sendto, shellmenu
+from textcaption import gpustate, notify, outputs, paths, prefs, sendto, shellmenu
 from textcaption.formats import SUPPORTED_EXTS
 from textcaption.jobqueue import STALE_REASON, Job, WorkerReport, enqueue, run_worker
 from textcaption.paths import app_home, install_dir, log_path, models_dir, package_root
@@ -57,6 +57,7 @@ def _parse(argv):
     g.add_argument("--uninstall", action="store_true")
     g.add_argument("--setup", action="store_true")  # TextCaption.cmd double-click: install with a window
     g.add_argument("--script", action="store_true")  # Send to "كابشن من سكربت": a media file + its .txt
+    g.add_argument("--settings", action="store_true")  # menu "الإعدادات": open settings.txt
     p.add_argument("paths", nargs="*")
     return p.parse_args(argv)
 
@@ -242,7 +243,8 @@ def _handle(job: Job) -> str:
             src, KINDS[job.output], find_tools(), models_dir(), app_home(),
             app_home() / "tmp" / uuid.uuid4().hex,
             on_progress=_progress_toasts(src.name, _progress),
-            on_cpu_fallback=lambda: _progress("كرت الشاشة ما اشتغل، أكمل على المعالج (أبطأ)"))
+            on_cpu_fallback=lambda: _progress("كرت الشاشة ما اشتغل، أكمل على المعالج (أبطأ)"),
+            prefs=prefs.load(app_home()))  # read for every file: a change applies to the next one
     except Exception as exc:
         log.exception("failed %s (output=%s)", job.path, job.output)
         raise RuntimeError(arabic_reason(exc)) from exc
@@ -259,12 +261,18 @@ def _handle_script(job: Job, src: Path, t0: float) -> str:
             src, Path(job.script), find_tools(), models_dir(), app_home(),
             app_home() / "tmp" / uuid.uuid4().hex,
             on_progress=_progress_toasts(src.name, _progress),
-            on_cpu_fallback=lambda: _progress("كرت الشاشة ما اشتغل، أكمل على المعالج (أبطأ)"))
+            on_cpu_fallback=lambda: _progress("كرت الشاشة ما اشتغل، أكمل على المعالج (أبطأ)"),
+            prefs=prefs.load(app_home()))
     except Exception as exc:
         log.exception("failed %s (script=%s)", job.path, job.script)
         raise RuntimeError(arabic_reason(exc)) from exc
     log.info("done %s -> %s (%.1fs)", job.path, [p.name for p in written], time.perf_counter() - t0)
     return str(written[0])
+
+
+def _open_in_notepad(path: Path) -> None:
+    if sys.platform == "win32":
+        subprocess.Popen(["notepad.exe", str(path)], creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 def _on_worker_start() -> None:
@@ -294,6 +302,9 @@ def _main(argv: list[str]) -> int:
         return _shell(args.install)
     if args.setup:
         return _self_install(console=True)
+    if args.settings:
+        _open_in_notepad(prefs.ensure_file(app_home()))
+        return 0
     if args.script:
         try:
             media, script = pick_pair([Path(p) for p in args.paths])

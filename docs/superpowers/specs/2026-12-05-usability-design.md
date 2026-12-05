@@ -21,3 +21,17 @@ time, without stopping (owner: "ابدا ولا توقف"). Agreed order:
   the file can be dragged into CapCut.
 - How: the toast's launch action is the folder's `file:` URI (windows-toasts
   `Toast.launch_action`), so it works after the app has exited.
+
+## 2. A settings file (builder's calls; the owner asked not to stop for questions)
+
+- `%LOCALAPPDATA%\TextCaption\settings.txt`: kept across updates, created with the
+  defaults and short Arabic explanations the first time it is needed.
+- Opened from the menu: a fourth sub-item **الإعدادات** opens it in Notepad.
+- Format: `key = value` lines, `#` comments.
+  - `line_length` (default 42; 20 to 80): characters per caption line. About 30 suits
+    vertical phone videos.
+  - `fast` (default لا): نعم = greedy decoding, about 10% faster with slightly lower
+    accuracy (comparison round 2). Applies to both modes.
+  - Yes/no accepts نعم/لا/yes/no/true/false/1/0.
+- Read at the start of every file, so a change applies to the next file.
+- A wrong value falls back to its default and is noted in log.txt; it never stops a job.
