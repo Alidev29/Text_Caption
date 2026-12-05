@@ -1,0 +1,64 @@
+# Usability and speed improvements (Design)
+
+The owner asked for suggestions that make the app easier or faster, picked all but two
+(a custom word list and a fixed language), and asked to do them easiest first, one at a
+time, without stopping (owner: "ابدا ولا توقف"). Agreed order:
+
+1. Clicking the "done" toast opens the folder.
+2. A small settings file: caption line length, and a "fast" switch (greedy decoding).
+3. Right-click a whole folder.
+4. A stop button in the progress toast.
+5. A lighter turbo model (needs a comparison build: after the owner's current test).
+6. The script mode's model, base or small (from the owner's current test).
+7. Resuming a file where the graphics chip failed (hardest; only if failures turn out common).
+
+## 1. Clicking "done" opens the folder (approved by the owner)
+
+- The final toast ("تم: درس 1.srt" / "تم استخراج النص من 3 ملف") opens the folder of the
+  last finished file in Explorer when clicked. With several folders: the last file's folder.
+- Progress and error toasts do nothing when clicked.
+- The folder, not the file: Windows usually has no program for `.srt`, and from the folder
+  the file can be dragged into CapCut.
+- How: the toast's launch action is a link of the app's own type, `textcaption-open:` plus
+  the folder path, registered on install (`run.py --open`, which opens folders only). A
+  plain `file:` link may be decoded with the wrong code page for Arabic folder names.
+
+## 2. A settings file (builder's calls; the owner asked not to stop for questions)
+
+- `%LOCALAPPDATA%\TextCaption\settings.txt`: kept across updates, created with the
+  defaults and short Arabic explanations the first time it is needed.
+- Opened from the menu of audio/video files: a fourth sub-item **الإعدادات** opens it in Notepad.
+  Read whatever Notepad saved it as (UTF-8, "Unicode", "ANSI").
+- Format: `key = value` lines, `#` comments.
+  - `line_length` (default 42; 20 to 80): characters per caption line. About 30 suits
+    vertical phone videos.
+  - `fast` (default لا): نعم = greedy decoding, about 10% faster with slightly lower
+    accuracy (comparison round 2). Applies to both modes.
+  - Yes/no accepts نعم/لا/yes/no/true/false/1/0.
+- Read at the start of every file, so a change applies to the next file.
+- A wrong value falls back to its default and is noted in log.txt; it never stops a job.
+
+## 3. Right-click a folder (builder's calls)
+
+- Right-click a folder → **استخراج النص** → the same three choices (srt, md, both).
+  Registered under `HKCU\Software\Classes\Directory\shell\TextCaption`; uninstall removes it.
+- Only the audio/video files directly in that folder are done (not subfolders, which could
+  hold far more than intended), in name order, through the normal queue.
+- Files that already have the chosen output (e.g. `درس 1.srt` for srt), or are still waiting
+  in the queue, are skipped, so the folder can be right-clicked again after adding new
+  lectures without making "(2)" copies. "Both" with only the `.srt` there makes just the `.md`.
+- A folder with nothing to do gets a toast: `ما فيه ملفات جديدة في المجلد`.
+
+## 4. Stop (builder's calls)
+
+- A stop button inside the toast needs the toast library's interactive mode, which needs
+  its own registration with Windows and cannot be clicked in CI. Instead: a **إيقاف**
+  item at the end of the right-click menu (files and folders). It stops the file being
+  worked on (whisper-cli is closed within about a second) and cancels the files waiting.
+- Nothing half-written is left: outputs are only written when a file is finished.
+- Toasts: `جارٍ الإيقاف…`, then `تم الإيقاف` (with how many files were already done, if
+  any). When nothing is running: `ما فيه شغل الحين`.
+- How: `--stop` leaves a stop file with the time in the app's data folder, only while the
+  worker holds its lock. The worker checks it every second while whisper-cli runs and
+  before each file, and removes it when it finishes. Only files queued before the stop are
+  cancelled: a file right-clicked after إيقاف still runs.

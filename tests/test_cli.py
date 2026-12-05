@@ -16,7 +16,10 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("TEXTCAPTION_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(cli.paths, "PORTABLE_SCRIPT", None)
     toasts = []
-    monkeypatch.setattr(notify, "notify", lambda title, message, tag=None: toasts.append((message, tag)))
+    opened = []
+    monkeypatch.setattr(notify, "notify", lambda title, message, tag=None, open_folder=None:
+                        (toasts.append((message, tag)), opened.append(open_folder)))
+    monkeypatch.setattr(cli, "_opened", opened, raising=False)  # read by the tests below
     return tmp_path, toasts
 
 
@@ -196,3 +199,148 @@ def test_script_flag_rejects_a_wrong_selection(env):
     assert cli.main(["--script", str(tmp / "a.mp4"), str(tmp / "b.mp4")]) == 1
     assert toasts == [("حدد ملف فيديو أو صوت واحد وملف سكربت txt واحد", None)]
     assert not list((tmp / "home" / "jobs").glob("*.json")) if (tmp / "home" / "jobs").exists() else True
+
+
+@pytest.mark.ffmpeg
+def test_done_toast_opens_the_folder_of_the_file(app):
+    tmp, toasts, clip = app
+    assert cli.main([str(clip)]) == 0
+    assert cli._opened[-1] == clip.parent
+
+
+def test_failure_toast_opens_nothing(env):
+    tmp, toasts = env
+    assert cli.main([str(tmp / "nothing.mp3")]) == 1
+    assert cli._opened[-1] is None
+
+
+def test_settings_item_creates_and_opens_the_file(env, monkeypatch):
+    tmp, toasts = env
+    opened = []
+    monkeypatch.setattr(cli, "_open_in_notepad", opened.append)
+    assert cli.main(["--settings"]) == 0
+    assert opened == [tmp / "home" / "settings.txt"] and opened[0].exists()
+
+
+@pytest.mark.ffmpeg
+def test_line_length_setting_reaches_the_captions(app):
+    tmp, toasts, clip = app
+    (tmp / "home").mkdir(exist_ok=True)
+    (tmp / "home" / "settings.txt").write_text("line_length = 20\n", encoding="utf-8")
+    assert cli.main(["--output", "srt", str(clip)]) == 0
+    lines = [l for l in clip.with_suffix(".srt").read_text("utf-8").splitlines() if l and "-->" not in l and not l.isdigit()]
+    assert lines and all(len(l) <= 20 for l in lines)
+
+
+@pytest.mark.ffmpeg
+def test_a_folder_does_its_new_media_files_in_name_order(app, ffmpeg):
+    tmp, toasts, clip = app
+    folder = clip.parent
+    make_media(ffmpeg, folder / "درس 2.mp3", "-f", "lavfi", "-i", "sine=duration=2")
+    (folder / "ملاحظات.txt").write_text("x", encoding="utf-8")
+    (folder / "قديم.mp3").write_bytes(b"x")
+    (folder / "قديم.srt").write_text("done before", encoding="utf-8")  # already done: skipped
+    sub = folder / "مجلد داخلي"
+    sub.mkdir()
+    make_media(ffmpeg, sub / "داخلي.mp3", "-f", "lavfi", "-i", "sine=duration=2")
+    assert cli.main(["--output", "srt", str(folder)]) == 0
+    assert (folder / "درس 1.srt").exists() and (folder / "درس 2.srt").exists()
+    assert (folder / "قديم.srt").read_text("utf-8") == "done before" and not (folder / "قديم (2).srt").exists()
+    assert not (sub / "داخلي.srt").exists()
+    starts = [m for m, _ in toasts if m.startswith("جارٍ استخراج النص")]
+    assert starts == ["جارٍ استخراج النص: درس 1.mp3", "جارٍ استخراج النص: درس 2.mp3"]
+
+
+def test_a_folder_with_nothing_new_says_so(env):
+    tmp, toasts = env
+    folder = tmp / "فاضي"
+    folder.mkdir()
+    (folder / "a.txt").write_text("x", encoding="utf-8")
+    assert cli.main(["--output", "both", str(folder)]) == 0
+    assert toasts == [("ما فيه ملفات جديدة في المجلد", None)]
+
+
+def test_stop_when_nothing_runs_says_so(env):
+    tmp, toasts = env
+    assert cli.main(["--stop"]) == 0
+    assert toasts == [("ما فيه شغل الحين", None)]
+    assert not (tmp / "home" / "stop").exists()
+
+
+def test_stop_while_working_leaves_the_stop_file(env):
+    from filelock import FileLock
+    tmp, toasts = env
+    (tmp / "home").mkdir(exist_ok=True)
+    lock = FileLock(str(tmp / "home" / "worker.lock"))
+    lock.acquire()
+    try:
+        assert cli.main(["--stop"]) == 0
+    finally:
+        lock.release()
+    assert (tmp / "home" / "stop").exists() and toasts == [("جارٍ الإيقاف…", None)]
+
+
+@pytest.mark.ffmpeg
+def test_stop_cancels_the_files_still_waiting(app, ffmpeg, monkeypatch):
+    tmp, toasts, clip = app
+    second = make_media(ffmpeg, clip.parent / "درس 2.mp3", "-f", "lavfi", "-i", "sine=duration=2")
+    real = cli.transcribe_file
+
+    def first_then_stop(*a, **kw):
+        out = real(*a, **kw)
+        (tmp / "home" / "stop").write_text("")  # the owner chose إيقاف while file 1 ran
+        return out
+    monkeypatch.setattr(cli, "transcribe_file", first_then_stop)
+    cli.main(["--output", "srt", str(clip), str(second)])
+    assert clip.with_suffix(".srt").exists() and not second.with_suffix(".srt").exists()
+    assert toasts[-1] == ("تم الإيقاف (تم 1 ملف قبله)", None)
+    assert not (tmp / "home" / "stop").exists()
+
+
+def test_open_link_opens_only_folders(env, monkeypatch, tmp_path):
+    opened = []
+    monkeypatch.setattr(cli, "_open_folder", opened.append)
+    folder = tmp_path / "دروس جديدة"
+    folder.mkdir()
+    assert cli.main(["--open", notify.folder_link(folder)]) == 0
+    (tmp_path / "x.exe").write_bytes(b"x")
+    assert cli.main(["--open", notify.folder_link(tmp_path / "x.exe")]) == 2  # never runs a file
+    assert opened == [folder]
+
+
+@pytest.mark.ffmpeg
+def test_folder_again_while_its_files_still_wait_makes_no_copies(app):
+    from textcaption.jobqueue import Job, enqueue
+    tmp, toasts, clip = app
+    enqueue(tmp / "home", [Job(str(clip.resolve()), "srt")])  # still waiting from the first right-click
+    assert cli._folder_jobs(clip.parent, "srt", tmp / "home") == []
+
+
+def test_both_on_a_folder_with_srt_only_adds_the_md(tmp_path):
+    (tmp_path / "درس 1.mp4").write_bytes(b"x")
+    (tmp_path / "درس 1.srt").write_text("done", encoding="utf-8")
+    jobs = cli._folder_jobs(tmp_path, "both", tmp_path / "home")
+    assert [(Path(j.path).name, j.output) for j in jobs] == [("درس 1.mp4", "md")]
+
+
+@pytest.mark.ffmpeg
+def test_a_job_queued_after_stop_still_runs(app, ffmpeg, monkeypatch):
+    import time
+    from textcaption.jobqueue import Job, enqueue
+    tmp, toasts, clip = app
+    waiting = make_media(ffmpeg, clip.parent / "ينتظر.mp3", "-f", "lavfi", "-i", "sine=duration=2")
+    later = make_media(ffmpeg, clip.parent / "بعدين.mp3", "-f", "lavfi", "-i", "sine=duration=2")
+    real = cli.transcribe_file
+    calls = []
+
+    def stop_during_the_first_file(*a, **kw):
+        calls.append(1)
+        if len(calls) == 1:  # إيقاف pressed now, then the owner right-clicks another file
+            (tmp / "home" / "stop").write_text(str(time.time_ns()), encoding="utf-8")
+            time.sleep(0.01)
+            enqueue(tmp / "home", [Job(str(later.resolve()), "srt")])
+        return real(*a, **kw)
+    monkeypatch.setattr(cli, "transcribe_file", stop_during_the_first_file)
+    cli.main(["--output", "srt", str(clip), str(waiting)])
+    assert not waiting.with_suffix(".srt").exists()  # queued before the stop: cancelled
+    assert later.with_suffix(".srt").exists()        # queued after it: done

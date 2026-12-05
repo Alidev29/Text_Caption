@@ -24,6 +24,8 @@ class Job:
     path: str
     output: str  # "srt", "md" or "both": which files to write; "script": captions from a script
     script: str | None = None  # the .txt script, for output == "script"
+    # when it was queued (time.time_ns), from its job file name; not saved in the file, not compared
+    queued: int = field(default=0, compare=False)
 
 
 @dataclass
@@ -68,7 +70,21 @@ def enqueue(home: Path, jobs: list[Job]) -> list[str]:
 
 def _read(path: Path) -> Job:
     data = json.loads(path.read_text(encoding="utf-8"))
-    return Job(path=data["path"], output=data["output"], script=data.get("script"))  # older files: no script
+    stamp = path.name.split("-", 1)[0]
+    return Job(path=data["path"], output=data["output"], script=data.get("script"),  # older files: no script
+               queued=int(stamp) if stamp.isdigit() else 0)
+
+
+def queued_paths(home: Path) -> set[str]:
+    """Media paths waiting in the queue or being worked on now."""
+    jobs_dir, processing = _dirs(home)
+    paths = set()
+    for f in [*jobs_dir.glob("*.json"), *processing.glob("*.json")]:
+        try:
+            paths.add(_read(f).path)
+        except (OSError, ValueError, KeyError):
+            pass  # a job file being moved right now
+    return paths
 
 
 def run_worker(

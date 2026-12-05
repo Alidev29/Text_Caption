@@ -32,6 +32,10 @@
 | 🛡️ **ما يكتب فوق ملفاتك** | لو عندك `درس.srt` عدّلته، الجديد يطلع باسم `درس (2).srt`. |
 | 📚 **عدة ملفات** | اختر حتى 15 ملف مرة وحدة، وتنعالج واحد بعد الثاني مع إشعارات بالتقدم. |
 | 🔇 **ما يخترع كلام** | يتجاهل الصمت والموسيقى، ولو ما فيه كلام يقول لك بدل ما يكتب شيء غلط. |
+| 📂 **مجلد كامل** | زر أيمن على مجلد ← استخراج النص: يسوي كل ملفات الصوت والفيديو اللي فيه، ويتخطى اللي سويتها قبل. |
+| 👆 **افتح المجلد** | اضغط على إشعار "تم" ويفتح لك المجلد اللي فيه الملف. |
+| ⚙️ **الإعدادات** | من القائمة ← الإعدادات: طول سطر الكابشن (30 مثلًا لفيديوهات الجوال)، ووضع "سريع". |
+| ⏹️ **إيقاف** | من القائمة ← إيقاف: يوقف الملف الحالي ويلغي اللي ينتظرون. |
 
 ### الاستخدام
 
@@ -95,6 +99,10 @@ no internet, no subscription, nothing uploaded.
 | 🛡️ **Never overwrites** | If you already have `lesson.srt` (maybe edited), the new one is `lesson (2).srt`. |
 | 📚 **Several files** | Select up to 15 files at once; they are done one after another, with progress notifications. |
 | 🔇 **No invented text** | Silence and music are skipped; a file with no speech gets a notification, not made-up words. |
+| 📂 **Whole folder** | Right-click a folder → استخراج النص: all its audio and video files, skipping the ones already done. |
+| 👆 **Open the folder** | Click the "done" notification to open the folder with the file. |
+| ⚙️ **Settings** | Menu → الإعدادات: caption line length (e.g. 30 for phone videos) and a "fast" mode. |
+| ⏹️ **Stop** | Menu → إيقاف: stops the current file and cancels the waiting ones. |
 
 ### How to use
 

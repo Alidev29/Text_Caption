@@ -21,7 +21,7 @@ def portable(tmp_path, monkeypatch):
     monkeypatch.setenv("TEXTCAPTION_INSTALL_DIR", str(target))
     calls, toasts = [], []
     monkeypatch.setattr(cli.shellmenu, "install", lambda launcher: calls.append(launcher))
-    monkeypatch.setattr(cli.notify, "notify", lambda title, message, tag=None: toasts.append(message))
+    monkeypatch.setattr(cli.notify, "notify", lambda title, message, tag=None, open_folder=None: toasts.append(message))
     monkeypatch.setattr(cli, "_stop_processes_in", lambda folder: 0)
     return src, target, calls, toasts
 

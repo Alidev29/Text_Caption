@@ -2,7 +2,9 @@
 
 import os
 import re
+import signal
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -30,6 +32,10 @@ class RunResult:
     device: str                          # "gpu" or "cpu": what whisper-cli really used
     load_seconds: float | None = None    # model loading, from whisper-cli's own timings
     total_seconds: float | None = None   # loading + transcription, from the same timings
+
+
+class Stopped(Exception):
+    """The owner chose إيقاف: whisper-cli was closed."""
 
 
 class WhisperFailed(Exception):
@@ -79,23 +85,35 @@ def exit_text(code: int) -> str:
     return f"exit code {code} (0x{code & 0xFFFFFFFF:08X})"
 
 
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Close the program and anything it started (a wrapper may have started the real one)."""
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True,
+                       creationflags=NO_WINDOW)
+    else:
+        os.killpg(proc.pid, signal.SIGKILL)  # its own process group: see start_new_session below
+
+
 def _creationflags(hidden: bool) -> int:
     return NO_WINDOW if hidden else 0
 
 
 def run(exe: Path, s: Settings, wav: Path, work: Path, *, hidden: bool = True,
         on_tick: Callable[[float], None] | None = None, tick_seconds: float = 30.0,
-        on_progress: Callable[[int], None] | None = None) -> RunResult:
+        on_progress: Callable[[int], None] | None = None,
+        should_stop: Callable[[], bool] | None = None) -> RunResult:
     """hidden=False shares the caller's console window, so closing it stops whisper-cli too.
     on_tick(elapsed seconds) is called every tick_seconds while whisper-cli runs.
-    on_progress(percent) is called for each progress line whisper-cli prints."""
+    on_progress(percent) is called for each progress line whisper-cli prints.
+    should_stop() is checked every second; when it says yes, whisper-cli is closed (Stopped)."""
     out_prefix = work / "out"
     out_json = out_prefix.with_suffix(".json")
     out_json.unlink(missing_ok=True)  # never read an earlier run's result
     t0 = time.perf_counter()
     proc = subprocess.Popen(command(exe, s, wav, out_prefix, default_threads()),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            creationflags=_creationflags(hidden))
+                            creationflags=_creationflags(hidden),
+                            start_new_session=sys.platform != "win32")  # lets a stop close its whole group
     lines: list[str] = []
 
     def read() -> None:  # in a thread, so the main loop can still tick while it waits
@@ -108,13 +126,21 @@ def run(exe: Path, s: Settings, wav: Path, work: Path, *, hidden: bool = True,
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
+    next_tick = tick_seconds
     while True:
         try:
-            proc.wait(timeout=tick_seconds)
+            proc.wait(timeout=min(1.0, tick_seconds))  # wake up every second to check for a stop
             break
-        except subprocess.TimeoutExpired:  # still running: report it, keep waiting
-            if on_tick:
-                on_tick(time.perf_counter() - t0)
+        except subprocess.TimeoutExpired:  # still running
+            elapsed = time.perf_counter() - t0
+            if should_stop and should_stop():
+                _kill_tree(proc)
+                proc.wait()
+                reader.join(timeout=5)  # the pipe closes once every program in the tree is gone
+                raise Stopped()
+            if on_tick and elapsed >= next_tick:
+                on_tick(elapsed)
+                next_tick += tick_seconds
     reader.join()  # the rest of the output, after whisper-cli exits
     seconds = time.perf_counter() - t0
     log = "".join(lines)
