@@ -120,3 +120,31 @@ def test_arabic_script_asks_whisper_for_arabic(clip, script, tools, models, tmp_
     _run(clip, script, tools, models, tmp_path)
     call = json.loads(log.read_text("utf-8").splitlines()[0])
     assert call[call.index("-l") + 1] == "ar"
+
+
+@pytest.mark.ffmpeg
+def test_no_speech_with_a_script_says_no_speech(clip, script, tools, models, tmp_path, monkeypatch):
+    from textcaption.transcribe import NoSpeech
+    monkeypatch.setenv("FAKE_WHISPER_JSON", str(Path(__file__).parent / "data" / "whisper_empty.json"))
+    with pytest.raises(NoSpeech) as e:
+        _run(clip, script, tools, models, tmp_path)
+    assert arabic_reason(e.value) == "لا يوجد كلام في الملف"
+
+
+@pytest.mark.ffmpeg
+def test_with_two_models_one_hearing_nothing_keeps_the_other(clip, script, tools, models, tmp_path, monkeypatch):
+    from textcaption import scriptjob
+    (models / SCRIPT_MODELS["small"]).write_bytes(b"model")
+    real = scriptjob.heard_words
+    calls = []
+
+    def base_hears_nothing(*a, **kw):
+        result = real(*a, **kw)
+        calls.append(1)
+        if len(calls) == 1:
+            result.transcript.words = []
+        return result
+    monkeypatch.setattr(scriptjob, "heard_words", base_hears_nothing)
+    out = _run(clip, script, tools, models, tmp_path)
+    assert sorted(p.name for p in out) == ["درس 1 (script timing).txt", "درس 1 (small).srt"]
+    assert "base  no speech" in (clip.parent / "درس 1 (script timing).txt").read_text("utf-8")

@@ -43,7 +43,11 @@ def ensure_file(home: Path) -> Path:
 
 def _value(name: str, raw: str):
     if name == "line_length":
-        return min(MAX_LINE, max(MIN_LINE, int(raw)))  # ValueError if not a number
+        number = int(raw)  # ValueError if not a number
+        kept = min(MAX_LINE, max(MIN_LINE, number))
+        if kept != number:
+            log.warning("settings.txt: line_length = %s is outside %s-%s; using %s", number, MIN_LINE, MAX_LINE, kept)
+        return kept
     if raw.lower() in _YES:
         return True
     if raw.lower() in _NO:
@@ -64,6 +68,7 @@ def load(home: Path) -> Prefs:
         if "=" not in line:
             continue
         name, raw = (part.strip() for part in line.split("=", 1))
+        name = name.lower()  # "Line_Length" too
         if name not in known:
             continue
         try:

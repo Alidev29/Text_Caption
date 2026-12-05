@@ -37,7 +37,8 @@ def menu_entries(launcher: Path | list[Path]) -> list[RegValue]:
         entries += _command_item(base, len(ITEMS) + 1, "settings", "الإعدادات", f"{prefix} --settings")
         entries += _command_item(base, len(ITEMS) + 2, "stop", "إيقاف", f"{prefix} --stop")
     entries += _submenu(FOLDER_BASE, exe, prefix)  # "%1" is then the folder
-    entries += _command_item(FOLDER_BASE, len(ITEMS) + 1, "stop", "إيقاف", f"{prefix} --stop")
+    entries += _command_item(FOLDER_BASE, len(ITEMS) + 1, "settings", "الإعدادات", f"{prefix} --settings")
+    entries += _command_item(FOLDER_BASE, len(ITEMS) + 2, "stop", "إيقاف", f"{prefix} --stop")
     entries += [
         RegValue(LINK_KEY, "", "URL:Text Caption"),
         RegValue(LINK_KEY, "URL Protocol", ""),  # makes it a link type Windows can launch

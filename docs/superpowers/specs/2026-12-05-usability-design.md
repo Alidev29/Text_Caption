@@ -62,3 +62,31 @@ time, without stopping (owner: "ابدا ولا توقف"). Agreed order:
   worker holds its lock. The worker checks it every second while whisper-cli runs and
   before each file, and removes it when it finishes. Only files queued before the stop are
   cancelled: a file right-clicked after إيقاف still runs.
+
+## Polish (the deferred minors from the reviews; builder's calls)
+
+Folder mode:
+- Hidden and temporary files are skipped: names starting with "." (macOS "._x.mp4" on
+  USB sticks) or "~", and files with the Windows hidden or system attribute.
+- Name order is Explorer's: "درس 2" before "درس 10".
+- A folder that can't be read: toast `تعذّر قراءة المجلد`, not "خطأ غير متوقع".
+- The folder menu also has الإعدادات.
+
+Toasts:
+- After a stop, failures from earlier in the batch are still listed.
+- Script mode on a file with no speech says `لا يوجد كلام في الملف`, not "the script does
+  not match".
+
+Settings:
+- Keys ignore letter case (`Line_Length`); a value moved into 20-80 is noted in the log.
+
+Captions:
+- Connector words written with diacritics or tatweel ("فِي", "لـكن") count as connectors.
+
+Script mode:
+- The selected files' full paths are worked out before checking their extensions (Explorer
+  can pass short 8.3 names for long paths).
+
+Docs:
+- README-ar: what the folder mode skips; uninstall leaves `%LOCALAPPDATA%\TextCaption`
+  (log and settings) to delete by hand.

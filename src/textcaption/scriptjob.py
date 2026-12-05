@@ -17,7 +17,7 @@ from textcaption.captions import script_lines
 from textcaption.prefs import Prefs
 from textcaption.script import read_script, script_words
 from textcaption.tools import ToolMissing, Tools
-from textcaption.transcribe import VAD, heard_words
+from textcaption.transcribe import VAD, NoSpeech, heard_words
 from textcaption.whisper import RunResult, Settings
 
 SCRIPT_MODELS = {"base": "ggml-base-q8_0.bin", "small": "ggml-small-q8_0.bin"}
@@ -58,9 +58,12 @@ def caption_from_script(media: Path, script_path: Path, tools: Tools, models: Pa
         audio_seconds = to_wav(str(tools.ffmpeg), media, wav)
         texts, timing, mismatch = {}, [], None
         for name, model in present.items():
-            # beam search (whisper-cli's default), no prompt: the script is matched afterwards
+            # beam search (whisper-cli's default) unless "fast"; no prompt: the script is matched afterwards
             settings = Settings(model, True, models / VAD, language=language, greedy=prefs.fast)
             result = heard_words(tools, settings, wav, work, home, on_progress, on_cpu_fallback, should_stop)
+            if not result.transcript.words:  # with two models, the other one may still hear speech
+                timing.append(f"{name}  no speech")
+                continue
             try:
                 report = align_report(words, result.transcript.words)
             except ScriptMismatch as exc:  # with two models, the other one may still match
@@ -72,7 +75,7 @@ def caption_from_script(media: Path, script_path: Path, tools: Tools, models: Pa
             texts[name] = srt.render(script_lines(report.timed, prefs.line_length))
             timing.append(_timing_line(name, result, audio_seconds, report.matched_share))
         if not texts:
-            raise mismatch
+            raise mismatch or NoSpeech()  # nothing heard by any model: say so, not "does not match"
         if len(present) == 1:
             return [outputs.write_outputs(media, {"srt": next(iter(texts.values()))})["srt"]]
         # Test zip: "<stem> (base).srt", "<stem> (small).srt" and "<stem> (script timing).txt".
