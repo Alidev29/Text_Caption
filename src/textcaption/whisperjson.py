@@ -9,6 +9,10 @@ from textcaption.words import Word
 # Whole-segment tags that are not speech: [BLANK_AUDIO], [Music], (music), [_TT_50]...
 _TAG = re.compile(r"^(\[.*\]|\(.*\))$")
 _PUNCTUATION_START = re.compile(r"^[^\w\s]", re.UNICODE)
+_MUSIC = re.compile(r"^[♪♫\s]+$")
+# With one segment per word, "[Music playing]" arrives as "[Music" + "playing]".
+_CLOSERS = {"[": "]", "(": ")"}
+MAX_TAG_SEGMENTS = 5  # a stray "[" in speech must not swallow the rest of the file
 
 
 @dataclass
@@ -23,10 +27,19 @@ def parse(data: bytes) -> Transcript:
     # strict=False: whisper.cpp does not escape control characters (e.g. a tab) inside words.
     doc = json.loads(data.decode("utf-8", errors="replace"), strict=False)
     words: list[Word] = []
+    closer, dropped = None, 0  # inside a tag split over several segments
     for seg in doc.get("transcription", []):
         raw = seg.get("text", "")
         text = raw.strip()
-        if not text or _TAG.match(text):
+        if closer:
+            dropped += 1
+            if text.endswith(closer) or dropped >= MAX_TAG_SEGMENTS:
+                closer = None
+            continue
+        if text[:1] in _CLOSERS and not text.endswith(_CLOSERS[text[0]]):
+            closer, dropped = _CLOSERS[text[0]], 1
+            continue
+        if not text or _TAG.match(text) or _MUSIC.match(text):
             continue
         start = seg["offsets"]["from"] / 1000
         end = seg["offsets"]["to"] / 1000
