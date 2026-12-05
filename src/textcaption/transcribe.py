@@ -12,8 +12,10 @@ from pathlib import Path
 from typing import Callable
 
 from textcaption import captions, gpustate, markdown, outputs, srt
+from textcaption.align import ScriptMismatch
 from textcaption.audio import NoAudio, to_wav
 from textcaption.outputs import CannotWrite
+from textcaption.script import ScriptUnreadable
 from textcaption.tools import ToolMissing, Tools
 from textcaption.whisper import RunResult, Settings, WhisperFailed, run
 
@@ -34,7 +36,7 @@ class NoSpeech(Exception):
     """Whisper found no words (silence or music only)."""
 
 
-def _words(tools: Tools, settings: Settings, wav: Path, work: Path, home: Path,
+def heard_words(tools: Tools, settings: Settings, wav: Path, work: Path, home: Path,
            on_progress: Callable[[int], None], on_cpu_fallback: Callable[[], None]) -> RunResult:
     gpu_error = None
     if gpustate.gpu_allowed(home):
@@ -63,7 +65,7 @@ def transcribe_file(src: Path, kinds: tuple[str, ...], tools: Tools, models: Pat
         wav = work / "audio.wav"
         to_wav(str(tools.ffmpeg), src, wav)
         settings = Settings(models / MODEL, True, models / VAD, PROMPT)  # beam search (whisper-cli default)
-        words = _words(tools, settings, wav, work, home, on_progress, on_cpu_fallback).transcript.words
+        words = heard_words(tools, settings, wav, work, home, on_progress, on_cpu_fallback).transcript.words
         if not words:
             raise NoSpeech()
         texts = {}
@@ -82,6 +84,10 @@ def arabic_reason(exc: BaseException) -> str:
         return "لا يوجد صوت في الملف"
     if isinstance(exc, NoSpeech):
         return "لا يوجد كلام في الملف"
+    if isinstance(exc, ScriptMismatch):
+        return "السكربت ما يطابق الكلام في المقطع"
+    if isinstance(exc, ScriptUnreadable):
+        return "تعذّر قراءة ملف السكربت"
     if isinstance(exc, CannotWrite):
         return "لا يمكن الحفظ في هذا المجلد"
     if isinstance(exc, ToolMissing):

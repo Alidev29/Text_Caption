@@ -40,3 +40,9 @@ def test_hugging_face_urls_are_pinned_to_a_commit():
 def test_every_file_is_pinned():
     for url, sha in fetch.FILES.values():
         assert len(sha) == 64, url
+
+
+def test_the_two_script_models_are_pinned():
+    for name in ("base", "small"):
+        url, sha = fetch.FILES[name]
+        assert fetch.HF_WHISPER_COMMIT in url and len(sha) == 64 and int(sha, 16) >= 0

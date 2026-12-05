@@ -16,12 +16,19 @@ class ScriptWord:
     paragraph: int  # counts from 0
 
 
+class ScriptUnreadable(OSError):
+    """The script file could not be read (missing, a folder, locked...)."""
+
+
 class WrongSelection(Exception):
     """Not exactly one audio/video file and one .txt script."""
 
 
 def read_script(path: Path) -> str:
-    data = Path(path).read_bytes()
+    try:
+        data = Path(path).read_bytes()
+    except OSError as exc:
+        raise ScriptUnreadable(str(path)) from exc
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):  # UTF-16 with a BOM: Notepad's "Unicode"
         return data.decode("utf-16")
     try:

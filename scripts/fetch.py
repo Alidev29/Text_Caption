@@ -25,6 +25,10 @@ FILES = {
     # Small multilingual model, only for CI tests.
     "tiny": (f"https://huggingface.co/ggerganov/whisper.cpp/resolve/{HF_WHISPER_COMMIT}/ggml-tiny.bin",
              "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"),
+    # Small multilingual models for captions from a script (MIT): the test zip carries both,
+    # the owner picks one. Hashes come from a CI run (this was planned where Hugging Face is blocked).
+    "base": (f"https://huggingface.co/ggerganov/whisper.cpp/resolve/{HF_WHISPER_COMMIT}/ggml-base-q8_0.bin", ""),
+    "small": (f"https://huggingface.co/ggerganov/whisper.cpp/resolve/{HF_WHISPER_COMMIT}/ggml-small-q8_0.bin", ""),
     # Silero voice detection for whisper.cpp (MIT).
     "vad": (f"https://huggingface.co/ggml-org/whisper-vad/resolve/{HF_VAD_COMMIT}/ggml-silero-v5.1.2.bin",
             "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf"),
