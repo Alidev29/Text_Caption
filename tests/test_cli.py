@@ -168,3 +168,31 @@ def test_unexpected_error_is_logged_and_toasted(env, monkeypatch, caplog):
     assert cli.main([str(tmp / "a.mp3")]) == 1
     assert "queue folder broken" in caplog.text
     assert any("خطأ غير متوقع" in m for m, _ in toasts)
+
+
+@pytest.fixture
+def script_app(app, monkeypatch):
+    tmp, toasts, clip = app
+    from textcaption.scriptjob import SCRIPT_MODELS
+    (tmp / "models" / SCRIPT_MODELS["base"]).write_bytes(b"model")
+    script = tmp / "سكربت.txt"
+    script.write_text("مرحبا يا جماعة، today we talk about the project؟ end", encoding="utf-8")
+    return tmp, toasts, clip, script
+
+
+@pytest.mark.ffmpeg
+def test_script_flag_captions_the_pair(script_app):
+    tmp, toasts, clip, script = script_app
+    assert cli.main(["--script", str(script), str(clip)]) == 0
+    assert "the project؟" in clip.with_suffix(".srt").read_text("utf-8")
+    assert toasts[0] == ("جارٍ تجهيز الكابشن: درس 1.mp3", "progress")
+    assert toasts[-1] == ("تم: درس 1.srt", None)
+
+
+def test_script_flag_rejects_a_wrong_selection(env):
+    tmp, toasts = env
+    for name in ("a.mp4", "b.mp4"):
+        (tmp / name).write_bytes(b"x")
+    assert cli.main(["--script", str(tmp / "a.mp4"), str(tmp / "b.mp4")]) == 1
+    assert toasts == [("حدد ملف فيديو أو صوت واحد وملف سكربت txt واحد", None)]
+    assert not list((tmp / "home" / "jobs").glob("*.json")) if (tmp / "home" / "jobs").exists() else True

@@ -92,6 +92,11 @@ jobs:
           $cmd = (Get-ItemProperty $key).'(default)'
           Write-Host "menu command: $cmd"
           if ($cmd -notlike "*$installed\python\pythonw.exe*--output both*") { throw "menu points to the wrong place" }
+          $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\SendTo\كابشن من سكربت.lnk'
+          if (-not (Test-Path $lnk)) { throw "no Send to item" }
+          $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+          Write-Host "send to: $($sc.TargetPath) $($sc.Arguments)"
+          if ($sc.TargetPath -ne "$installed\python\pythonw.exe" -or $sc.Arguments -notlike "*run.py*--script") { throw "Send to item points to the wrong place" }
 
       - name: Right-click a video with the installed copy (as the menu does)
         shell: pwsh
@@ -134,6 +139,26 @@ jobs:
           if (-not (Test-Path (Join-Path $dir 'مقطع 1 (2).srt'))) { throw "no (2) copy" }
           if (Test-Path (Join-Path $dir 'مقطع 1 (2).md')) { throw "an .md was written though only srt was asked" }
 
+      - name: Captions from a script, as Send to runs it (script saved by Notepad as "Unicode")
+        shell: pwsh
+        run: |
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\TextCaption'
+          $dir = (Resolve-Path "smoke\ملفات صوت").Path
+          $clip = Join-Path $dir 'مقطع 1.mp4'; $script = Join-Path $dir 'سكربت المقطع.txt'
+          Set-Content -Path $script -Encoding Unicode -Value "And so, my fellow Americans: ask not what your country can do for you, [note: wave] ask what you can do for your country."
+          $p = Start-Process "$installed\python\pythonw.exe" -ArgumentList "`"$installed\app\run.py`"",'--script',"`"$clip`"","`"$script`"" -Wait -PassThru
+          Get-Content (Join-Path $env:LOCALAPPDATA 'TextCaption\log.txt') -Encoding utf8 | Select-Object -Last 6
+          if ($p.ExitCode -ne 0) { throw "script captions failed" }
+          foreach ($name in 'مقطع 1 (base).srt', 'مقطع 1 (small).srt') {
+            $srt = Join-Path $dir $name
+            if (-not (Test-Path $srt)) { throw "$name missing" }
+            Get-Content $srt -Encoding utf8 | Select-Object -First 6
+            $text = Get-Content $srt -Raw -Encoding utf8
+            if ($text -notlike '*-->*' -or $text -notlike '*fellow*') { throw "$name has no script captions" }
+            if ($text -like '*note*') { throw "$name shows the [note]" }
+          }
+          Get-Content (Join-Path $dir 'مقطع 1 (script timing).txt') -Encoding utf8
+
       - name: Update over the installed version while it is running (no manual delete)
         shell: pwsh
         env:
@@ -159,6 +184,7 @@ jobs:
           Start-Process cmd.exe -ArgumentList '/c',"`"$installed\TextCaption.cmd`"",'--uninstall' -Wait
           Start-Sleep 3  # pythonw finishes after cmd returns
           if (Test-Path 'HKCU:\Software\Classes\SystemFileAssociations\.mp4\shell\TextCaption') { throw "menu not removed" }
+          if (Test-Path (Join-Path $env:APPDATA 'Microsoft\Windows\SendTo\كابشن من سكربت.lnk')) { throw "Send to item not removed" }
 
       - uses: actions/upload-artifact@v4
         with:

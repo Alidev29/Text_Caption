@@ -22,7 +22,8 @@ RETRY_DELAY = 0.2  # seconds; antivirus/indexer can briefly hold a fresh file on
 @dataclass
 class Job:
     path: str
-    output: str  # "srt", "md" or "both": which files to write
+    output: str  # "srt", "md" or "both": which files to write; "script": captions from a script
+    script: str | None = None  # the .txt script, for output == "script"
 
 
 @dataclass
@@ -58,7 +59,8 @@ def enqueue(home: Path, jobs: list[Job]) -> list[str]:
     for i, job in enumerate(jobs):
         name = f"{stamp:020d}-{os.getpid()}-{i:04d}.json"
         tmp = jobs_dir / (name + ".tmp")
-        tmp.write_text(json.dumps({"path": job.path, "output": job.output}, ensure_ascii=False), encoding="utf-8")
+        data = {"path": job.path, "output": job.output} | ({"script": job.script} if job.script else {})
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         _replace(tmp, jobs_dir / name)
         names.append(name)
     return names
@@ -66,7 +68,7 @@ def enqueue(home: Path, jobs: list[Job]) -> list[str]:
 
 def _read(path: Path) -> Job:
     data = json.loads(path.read_text(encoding="utf-8"))
-    return Job(path=data["path"], output=data["output"])
+    return Job(path=data["path"], output=data["output"], script=data.get("script"))  # older files: no script
 
 
 def run_worker(

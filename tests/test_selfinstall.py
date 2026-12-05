@@ -26,6 +26,27 @@ def portable(tmp_path, monkeypatch):
     return src, target, calls, toasts
 
 
+@pytest.fixture(autouse=True)
+def sendto_calls(monkeypatch):
+    """The Send to shortcut needs Windows; record the calls instead."""
+    calls = []
+    monkeypatch.setattr(cli.sendto, "install", lambda launcher: calls.append(("install", launcher)))
+    monkeypatch.setattr(cli.sendto, "uninstall", lambda: calls.append(("uninstall",)))
+    return calls
+
+
+def test_setup_adds_the_send_to_item(portable, sendto_calls):
+    src, target, calls, toasts = portable
+    assert cli.main([]) == 0
+    assert sendto_calls == [("install", [target / "python" / "pythonw.exe", target / "app" / "run.py"])]
+
+
+def test_uninstall_removes_the_send_to_item(portable, sendto_calls, monkeypatch):
+    monkeypatch.setattr(cli.shellmenu, "uninstall", lambda: None)
+    assert cli.main(["--uninstall"]) == 0
+    assert ("uninstall",) in sendto_calls
+
+
 def test_launcher_and_dirs_in_portable_mode(portable):
     src, *_ = portable
     assert paths.launcher() == [src / "python" / "pythonw.exe", src / "app" / "run.py"]

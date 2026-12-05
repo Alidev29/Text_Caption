@@ -1,4 +1,4 @@
-"""Entry point: run.py [--output srt|md|both] [--install|--uninstall|--setup] PATH..."""
+"""Entry point: run.py [--output srt|md|both] [--install|--uninstall|--setup|--script] PATH..."""
 
 import argparse
 import logging
@@ -11,11 +11,13 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
-from textcaption import gpustate, notify, outputs, paths, shellmenu
+from textcaption import gpustate, notify, outputs, paths, sendto, shellmenu
 from textcaption.formats import SUPPORTED_EXTS
 from textcaption.jobqueue import STALE_REASON, Job, WorkerReport, enqueue, run_worker
 from textcaption.paths import app_home, install_dir, log_path, models_dir, package_root
 from textcaption.tools import find_tools
+from textcaption.script import WrongSelection, pick_pair
+from textcaption.scriptjob import caption_from_script
 from textcaption.transcribe import arabic_reason, transcribe_file
 
 log = logging.getLogger("textcaption")
@@ -54,6 +56,7 @@ def _parse(argv):
     g.add_argument("--install", action="store_true")
     g.add_argument("--uninstall", action="store_true")
     g.add_argument("--setup", action="store_true")  # TextCaption.cmd double-click: install with a window
+    g.add_argument("--script", action="store_true")  # Send to "كابشن من سكربت": a media file + its .txt
     p.add_argument("paths", nargs="*")
     return p.parse_args(argv)
 
@@ -171,6 +174,9 @@ def _self_install(console: bool = False) -> int:
         say("Right-click menu ...", end=" ", flush=True)
         shellmenu.install(installed)
         say("done")
+        say("Send to item ...", end=" ", flush=True)
+        sendto.install(installed)
+        say("done")
     except OSError as exc:
         log.exception("self-install failed")
         say(f"\nFAILED: {_english_reason(exc)}\n  details: {exc}")
@@ -191,9 +197,11 @@ def _shell(install: bool) -> int:
     try:
         if install:
             shellmenu.install(paths.launcher())
+            sendto.install(paths.launcher())
             notify.notify(notify.TITLE, "تم تثبيت قائمة استخراج النص")
         else:
             shellmenu.uninstall()
+            sendto.uninstall()
             notify.notify(notify.TITLE, "تمت إزالة قائمة استخراج النص")
     except OSError as exc:
         log.exception("shell menu change failed")
@@ -226,6 +234,8 @@ def _handle(job: Job) -> str:
     Returns what the final toast shows: the file written ("<name>.srt", or "<name>.srt و .md")."""
     t0 = time.perf_counter()
     src = Path(job.path)
+    if job.output == "script":
+        return _handle_script(job, src, t0)
     _progress(f"جارٍ استخراج النص: {src.name}")
     try:
         written = transcribe_file(
@@ -239,6 +249,22 @@ def _handle(job: Job) -> str:
     log.info("done %s -> %s (%.1fs)", job.path, [p.name for p in written.values()], time.perf_counter() - t0)
     first = next(iter(written.values()))
     return str(first) + (" و .md" if len(written) == 2 else "")
+
+
+def _handle_script(job: Job, src: Path, t0: float) -> str:
+    """Captions from the owner's script (Send to "كابشن من سكربت")."""
+    _progress(f"جارٍ تجهيز الكابشن: {src.name}")
+    try:
+        written = caption_from_script(
+            src, Path(job.script), find_tools(), models_dir(), app_home(),
+            app_home() / "tmp" / uuid.uuid4().hex,
+            on_progress=_progress_toasts(src.name, _progress),
+            on_cpu_fallback=lambda: _progress("كرت الشاشة ما اشتغل، أكمل على المعالج (أبطأ)"))
+    except Exception as exc:
+        log.exception("failed %s (script=%s)", job.path, job.script)
+        raise RuntimeError(arabic_reason(exc)) from exc
+    log.info("done %s -> %s (%.1fs)", job.path, [p.name for p in written], time.perf_counter() - t0)
+    return str(written[0])
 
 
 def _on_worker_start() -> None:
@@ -268,6 +294,14 @@ def _main(argv: list[str]) -> int:
         return _shell(args.install)
     if args.setup:
         return _self_install(console=True)
+    if args.script:
+        try:
+            media, script = pick_pair([Path(p) for p in args.paths])
+        except WrongSelection:
+            log.warning("script: wrong selection %r", args.paths)
+            notify.notify(notify.TITLE, "حدد ملف فيديو أو صوت واحد وملف سكربت txt واحد")
+            return 1
+        return _run_queue([Job(str(media.resolve()), "script", str(script.resolve()))], [])
     if not args.paths:
         if paths.launcher() is not None:
             return _self_install()  # the packaged app was started with no files
@@ -286,7 +320,10 @@ def _main(argv: list[str]) -> int:
             jobs.append(Job(str(path.resolve()), args.output))
     for raw, reason in rejected:
         log.warning("rejected %s: %s", raw, reason)
+    return _run_queue(jobs, rejected)
 
+
+def _run_queue(jobs: list[Job], rejected: list[tuple[str, str]]) -> int:
     home = app_home()
     owned = enqueue(home, jobs) if jobs else []
     report = run_worker(

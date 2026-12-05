@@ -66,7 +66,7 @@ def test_extracts_only_ffmpeg_exe_and_dlls(tmp_path):
 
 def test_models_are_the_round_2_choice():
     from textcaption.transcribe import MODEL, VAD
-    assert bp.MODELS == {MODEL: "turbo", VAD: "vad"}
+    assert bp.MODELS[MODEL] == "turbo" and bp.MODELS[VAD] == "vad"
 
 
 def test_zip_has_the_package_files_at_its_root(tmp_path):
@@ -77,3 +77,7 @@ def test_zip_has_the_package_files_at_its_root(tmp_path):
     bp.make_zip(pkg, tmp_path / "TextCaption-portable.zip")
     with zipfile.ZipFile(tmp_path / "TextCaption-portable.zip") as z:
         assert sorted(z.namelist()) == ["TextCaption.cmd", "app/run.py"]
+
+
+def test_models_include_the_two_script_models():
+    assert bp.MODELS["ggml-base-q8_0.bin"] == "base" and bp.MODELS["ggml-small-q8_0.bin"] == "small"

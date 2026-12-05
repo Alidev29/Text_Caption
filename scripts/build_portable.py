@@ -46,7 +46,9 @@ binaries: {url}
 WINDOWS_REQUIREMENTS = ROOT / "packaging" / "requirements-windows.txt"
 VC_RUNTIME_REQUIREMENT = ROOT / "packaging" / "requirements-vc-runtime.txt"
 # The owner's choice from comparison round 2: file name in models/ → key in fetch.FILES.
-MODELS = {"ggml-large-v3-turbo-q8_0.bin": "turbo", "ggml-silero-v5.1.2.bin": "vad"}
+MODELS = {"ggml-large-v3-turbo-q8_0.bin": "turbo", "ggml-silero-v5.1.2.bin": "vad",
+          # captions from a script: the test zip carries both small models, the owner picks one
+          "ggml-base-q8_0.bin": "base", "ggml-small-q8_0.bin": "small"}
 VC_RUNTIME = ["msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "concrt140.dll"]
 STDLIB_TRIM = ["test", "idlelib", "tkinter", "turtledemo", "ensurepip", "lib2to3", "pydoc_data"]
 
