@@ -41,3 +41,9 @@ def test_line_length_is_kept_between_20_and_80(tmp_path):
 def test_notepad_bom_and_comments_are_fine(tmp_path):
     (tmp_path / "settings.txt").write_bytes("\ufeff# تعليق\nline_length=30 # للجوال\n".encode("utf-8"))
     assert load(tmp_path).line_length == 30
+
+
+def test_settings_saved_by_notepad_as_unicode_or_ansi(tmp_path):
+    for encoding in ("utf-16", "cp1256"):
+        (tmp_path / "settings.txt").write_bytes("# تعليق\nline_length = 30\nfast = نعم\n".encode(encoding))
+        assert load(tmp_path) == Prefs(line_length=30, fast=True)

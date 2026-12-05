@@ -4,6 +4,8 @@ import logging
 from dataclasses import dataclass, fields
 from pathlib import Path
 
+from textcaption.script import read_script
+
 log = logging.getLogger(__name__)
 
 FILE_NAME = "settings.txt"
@@ -52,8 +54,8 @@ def _value(name: str, raw: str):
 def load(home: Path) -> Prefs:
     """The settings, or the defaults for anything missing or wrong (noted in the log)."""
     try:
-        text = (Path(home) / FILE_NAME).read_text("utf-8-sig")  # Notepad may add a BOM
-    except (OSError, UnicodeDecodeError):
+        text = read_script(Path(home) / FILE_NAME)  # whatever Notepad saved it as (UTF-8, Unicode, ANSI)
+    except OSError:
         return Prefs()
     known = {f.name for f in fields(Prefs)}
     values = {}

@@ -2,13 +2,17 @@
 
 import logging
 import sys
-from pathlib import PurePath, PureWindowsPath
+from pathlib import Path, PurePath, PureWindowsPath
+from urllib.parse import quote, unquote
 
 from textcaption.jobqueue import WorkerReport
 
 log = logging.getLogger(__name__)
 
 TITLE = "استخراج النص"
+# Our own link type: Windows may decode %xx in a file: link with the wrong code page for
+# Arabic folder names, so the app decodes this one itself (run.py --open, registered by shellmenu).
+LINK = "textcaption-open:"
 
 
 def notify(title: str, message: str, tag: str | None = None, open_folder: PurePath | None = None) -> None:
@@ -25,10 +29,18 @@ def notify(title: str, message: str, tag: str | None = None, open_folder: PurePa
         if tag:
             toast.tag, toast.group = tag, "TextCaption"
         if open_folder is not None:
-            toast.launch_action = open_folder.as_uri()  # "file:///C:/…" opens Explorer there
+            toast.launch_action = folder_link(open_folder)
         WindowsToaster("TextCaption").show_toast(toast)
     except Exception:  # noqa: BLE001 - feedback is best effort
         log.exception("toast failed")
+
+
+def folder_link(folder: PurePath) -> str:
+    return LINK + quote(str(folder), safe="")  # all ASCII: "textcaption-open:C%3A%5C..."
+
+
+def folder_from_link(link: str) -> Path:
+    return Path(unquote(link[len(LINK):] if link.startswith(LINK) else link))
 
 
 def done_folder(entry: str) -> PurePath:

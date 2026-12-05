@@ -8,6 +8,7 @@ from textcaption.formats import SUPPORTED_EXTS
 
 BASE = r"Software\Classes\SystemFileAssociations\{ext}\shell\TextCaption"
 FOLDER_BASE = r"Software\Classes\Directory\shell\TextCaption"  # right-click a folder
+LINK_KEY = r"Software\Classes\textcaption-open"  # clicking the done toast (notify.LINK)
 MENU_TITLE = "استخراج النص"
 # (value of --output, label) in menu order; all three take the same time, only the files differ
 ITEMS = [("srt", "كابشن (srt)"), ("md", "نص للقراءة (md)"), ("both", "الاثنين")]
@@ -37,6 +38,11 @@ def menu_entries(launcher: Path | list[Path]) -> list[RegValue]:
         entries += _command_item(base, len(ITEMS) + 2, "stop", "إيقاف", f"{prefix} --stop")
     entries += _submenu(FOLDER_BASE, exe, prefix)  # "%1" is then the folder
     entries += _command_item(FOLDER_BASE, len(ITEMS) + 1, "stop", "إيقاف", f"{prefix} --stop")
+    entries += [
+        RegValue(LINK_KEY, "", "URL:Text Caption"),
+        RegValue(LINK_KEY, "URL Protocol", ""),  # makes it a link type Windows can launch
+        RegValue(LINK_KEY + "\\shell\\open\\command", "", f'{prefix} --open "%1"'),
+    ]
     return entries
 
 
@@ -101,3 +107,4 @@ def uninstall() -> None:
     for ext in SUPPORTED_EXTS:
         _delete_tree(winreg, winreg.HKEY_CURRENT_USER, BASE.format(ext=ext))
     _delete_tree(winreg, winreg.HKEY_CURRENT_USER, FOLDER_BASE)
+    _delete_tree(winreg, winreg.HKEY_CURRENT_USER, LINK_KEY)

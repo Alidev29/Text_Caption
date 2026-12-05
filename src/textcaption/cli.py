@@ -13,7 +13,7 @@ from typing import Callable
 
 from textcaption import gpustate, notify, outputs, paths, prefs, sendto, shellmenu
 from textcaption.formats import SUPPORTED_EXTS
-from textcaption.jobqueue import STALE_REASON, Job, WorkerReport, enqueue, run_worker
+from textcaption.jobqueue import STALE_REASON, Job, WorkerReport, enqueue, queued_paths, run_worker
 from textcaption.paths import app_home, install_dir, log_path, models_dir, package_root
 from textcaption.tools import find_tools
 from textcaption.script import WrongSelection, pick_pair
@@ -62,6 +62,7 @@ def _parse(argv):
     g.add_argument("--script", action="store_true")  # Send to "كابشن من سكربت": a media file + its .txt
     g.add_argument("--settings", action="store_true")  # menu "الإعدادات": open settings.txt
     g.add_argument("--stop", action="store_true")  # menu "إيقاف": stop the current and waiting files
+    g.add_argument("--open")  # textcaption-open: link from the done toast
     p.add_argument("paths", nargs="*")
     return p.parse_args(argv)
 
@@ -239,7 +240,7 @@ def _handle(job: Job) -> str:
     Returns what the final toast shows: the file written ("<name>.srt", or "<name>.srt و .md")."""
     t0 = time.perf_counter()
     src = Path(job.path)
-    if _stop_requested():
+    if _stopped(job):
         raise RuntimeError(STOPPED)
     if job.output == "script":
         return _handle_script(job, src, t0)
@@ -251,7 +252,7 @@ def _handle(job: Job) -> str:
             on_progress=_progress_toasts(src.name, _progress),
             on_cpu_fallback=lambda: _progress("كرت الشاشة ما اشتغل، أكمل على المعالج (أبطأ)"),
             prefs=prefs.load(app_home()),  # read for every file: a change applies to the next one
-            should_stop=_stop_requested)
+            should_stop=lambda: _stopped(job))
     except Stopped:
         raise RuntimeError(STOPPED)
     except Exception as exc:
@@ -272,7 +273,7 @@ def _handle_script(job: Job, src: Path, t0: float) -> str:
             on_progress=_progress_toasts(src.name, _progress),
             on_cpu_fallback=lambda: _progress("كرت الشاشة ما اشتغل، أكمل على المعالج (أبطأ)"),
             prefs=prefs.load(app_home()),
-            should_stop=_stop_requested)
+            should_stop=lambda: _stopped(job))
     except Stopped:
         raise RuntimeError(STOPPED)
     except Exception as exc:
@@ -282,8 +283,15 @@ def _handle_script(job: Job, src: Path, t0: float) -> str:
     return str(written[0])
 
 
-def _stop_requested() -> bool:
-    return (app_home() / STOP_FILE).exists()
+def _stopped(job: Job) -> bool:
+    """Was إيقاف chosen after this job was queued? Jobs queued after the stop still run."""
+    stop = app_home() / STOP_FILE
+    try:
+        text = stop.read_text(encoding="utf-8").strip()
+        when = int(text) if text.isdigit() else stop.stat().st_mtime_ns
+    except OSError:
+        return False  # no stop file
+    return job.queued <= when
 
 
 def _request_stop() -> int:
@@ -293,12 +301,17 @@ def _request_stop() -> int:
     try:
         lock.acquire(timeout=0)  # free: nothing is running
     except Timeout:
-        (app_home() / STOP_FILE).write_text("", encoding="utf-8")
+        (app_home() / STOP_FILE).write_text(str(time.time_ns()), encoding="utf-8")
         notify.notify(notify.TITLE, "جارٍ الإيقاف…")
         return 0
     lock.release()
     notify.notify(notify.TITLE, "ما فيه شغل الحين")
     return 0
+
+
+def _open_folder(folder: Path) -> None:
+    if sys.platform == "win32":
+        os.startfile(folder)  # noqa: S606 - a folder only (checked by the caller): Explorer opens it
 
 
 def _open_in_notepad(path: Path) -> None:
@@ -334,6 +347,13 @@ def _main(argv: list[str]) -> int:
         return _shell(args.install)
     if args.setup:
         return _self_install(console=True)
+    if args.open:
+        folder = notify.folder_from_link(args.open)
+        if not folder.is_dir():  # only ever open a folder, never run a file
+            log.error("--open: not a folder: %s", folder)
+            return 2
+        _open_folder(folder)
+        return 0
     if args.stop:
         return _request_stop()
     if args.settings:
@@ -356,7 +376,7 @@ def _main(argv: list[str]) -> int:
     rejected: list[tuple[str, str]] = []
     jobs: list[Job] = []
     if len(args.paths) == 1 and Path(args.paths[0]).is_dir():  # right-clicked a folder
-        jobs = _folder_jobs(Path(args.paths[0]), args.output)
+        jobs = _folder_jobs(Path(args.paths[0]), args.output, app_home())
         if not jobs:
             notify.notify(notify.TITLE, "ما فيه ملفات جديدة في المجلد")
             return 0
@@ -374,13 +394,17 @@ def _main(argv: list[str]) -> int:
     return _run_queue(jobs, rejected)
 
 
-def _folder_jobs(folder: Path, output: str) -> list[Job]:
-    """The audio/video files directly in folder, in name order, minus those already done."""
+def _folder_jobs(folder: Path, output: str, home: Path) -> list[Job]:
+    """The audio/video files directly in folder, in name order, minus what is done or queued.
+    Right-clicking the folder again must not make "(2)" copies."""
+    waiting = queued_paths(home)
     jobs = []
     for path in sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_EXTS):
-        if all(path.with_suffix(f".{kind}").exists() for kind in KINDS[output]):
-            continue  # right-clicking the folder again must not make "(2)" copies
-        jobs.append(Job(str(path.resolve()), output))
+        if str(path.resolve()) in waiting:
+            continue
+        missing = [kind for kind in KINDS[output] if not path.with_suffix(f".{kind}").exists()]
+        if missing:  # "both" with the .srt already there: only the .md
+            jobs.append(Job(str(path.resolve()), "both" if len(missing) == 2 else missing[0]))
     return jobs
 
 

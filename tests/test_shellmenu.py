@@ -86,3 +86,12 @@ def test_stop_item_at_the_end_of_both_menus():
         assert labels[-1] == "إيقاف"
         stop = [e.value for e in entries if e.key.startswith(base + "\\shell\\") and e.key.endswith("stop\\command")]
         assert stop == [r'"C:\P\python\pythonw.exe" "C:\P\app\run.py" --stop']
+
+
+def test_our_link_type_is_registered_to_open_folders():
+    entries = menu_entries(LAUNCHER)
+    key = r"Software\Classes\textcaption-open"
+    assert _values(entries, key, "URL Protocol") == [""]
+    assert _values(entries, key + r"\shell\open\command") == [
+        r'"C:\P\python\pythonw.exe" "C:\P\app\run.py" --open "%1"'
+    ]

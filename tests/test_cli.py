@@ -295,3 +295,52 @@ def test_stop_cancels_the_files_still_waiting(app, ffmpeg, monkeypatch):
     assert clip.with_suffix(".srt").exists() and not second.with_suffix(".srt").exists()
     assert toasts[-1] == ("تم الإيقاف (تم 1 ملف قبله)", None)
     assert not (tmp / "home" / "stop").exists()
+
+
+def test_open_link_opens_only_folders(env, monkeypatch, tmp_path):
+    opened = []
+    monkeypatch.setattr(cli, "_open_folder", opened.append)
+    folder = tmp_path / "دروس جديدة"
+    folder.mkdir()
+    assert cli.main(["--open", notify.folder_link(folder)]) == 0
+    (tmp_path / "x.exe").write_bytes(b"x")
+    assert cli.main(["--open", notify.folder_link(tmp_path / "x.exe")]) == 2  # never runs a file
+    assert opened == [folder]
+
+
+@pytest.mark.ffmpeg
+def test_folder_again_while_its_files_still_wait_makes_no_copies(app):
+    from textcaption.jobqueue import Job, enqueue
+    tmp, toasts, clip = app
+    enqueue(tmp / "home", [Job(str(clip.resolve()), "srt")])  # still waiting from the first right-click
+    assert cli._folder_jobs(clip.parent, "srt", tmp / "home") == []
+
+
+def test_both_on_a_folder_with_srt_only_adds_the_md(tmp_path):
+    (tmp_path / "درس 1.mp4").write_bytes(b"x")
+    (tmp_path / "درس 1.srt").write_text("done", encoding="utf-8")
+    jobs = cli._folder_jobs(tmp_path, "both", tmp_path / "home")
+    assert [(Path(j.path).name, j.output) for j in jobs] == [("درس 1.mp4", "md")]
+
+
+@pytest.mark.ffmpeg
+def test_a_job_queued_after_stop_still_runs(app, ffmpeg, monkeypatch):
+    import time
+    from textcaption.jobqueue import Job, enqueue
+    tmp, toasts, clip = app
+    waiting = make_media(ffmpeg, clip.parent / "ينتظر.mp3", "-f", "lavfi", "-i", "sine=duration=2")
+    later = make_media(ffmpeg, clip.parent / "بعدين.mp3", "-f", "lavfi", "-i", "sine=duration=2")
+    real = cli.transcribe_file
+    calls = []
+
+    def stop_during_the_first_file(*a, **kw):
+        calls.append(1)
+        if len(calls) == 1:  # إيقاف pressed now, then the owner right-clicks another file
+            (tmp / "home" / "stop").write_text(str(time.time_ns()), encoding="utf-8")
+            time.sleep(0.01)
+            enqueue(tmp / "home", [Job(str(later.resolve()), "srt")])
+        return real(*a, **kw)
+    monkeypatch.setattr(cli, "transcribe_file", stop_during_the_first_file)
+    cli.main(["--output", "srt", str(clip), str(waiting)])
+    assert not waiting.with_suffix(".srt").exists()  # queued before the stop: cancelled
+    assert later.with_suffix(".srt").exists()        # queued after it: done

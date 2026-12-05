@@ -19,14 +19,16 @@ time, without stopping (owner: "ابدا ولا توقف"). Agreed order:
 - Progress and error toasts do nothing when clicked.
 - The folder, not the file: Windows usually has no program for `.srt`, and from the folder
   the file can be dragged into CapCut.
-- How: the toast's launch action is the folder's `file:` URI (windows-toasts
-  `Toast.launch_action`), so it works after the app has exited.
+- How: the toast's launch action is a link of the app's own type, `textcaption-open:` plus
+  the folder path, registered on install (`run.py --open`, which opens folders only). A
+  plain `file:` link may be decoded with the wrong code page for Arabic folder names.
 
 ## 2. A settings file (builder's calls; the owner asked not to stop for questions)
 
 - `%LOCALAPPDATA%\TextCaption\settings.txt`: kept across updates, created with the
   defaults and short Arabic explanations the first time it is needed.
-- Opened from the menu: a fourth sub-item **الإعدادات** opens it in Notepad.
+- Opened from the menu of audio/video files: a fourth sub-item **الإعدادات** opens it in Notepad.
+  Read whatever Notepad saved it as (UTF-8, "Unicode", "ANSI").
 - Format: `key = value` lines, `#` comments.
   - `line_length` (default 42; 20 to 80): characters per caption line. About 30 suits
     vertical phone videos.
@@ -42,8 +44,9 @@ time, without stopping (owner: "ابدا ولا توقف"). Agreed order:
   Registered under `HKCU\Software\Classes\Directory\shell\TextCaption`; uninstall removes it.
 - Only the audio/video files directly in that folder are done (not subfolders, which could
   hold far more than intended), in name order, through the normal queue.
-- Files that already have the chosen output (e.g. `درس 1.srt` for srt) are skipped, so the
-  folder can be right-clicked again after adding new lectures without making "(2)" copies.
+- Files that already have the chosen output (e.g. `درس 1.srt` for srt), or are still waiting
+  in the queue, are skipped, so the folder can be right-clicked again after adding new
+  lectures without making "(2)" copies. "Both" with only the `.srt` there makes just the `.md`.
 - A folder with nothing to do gets a toast: `ما فيه ملفات جديدة في المجلد`.
 
 ## 4. Stop (builder's calls)
@@ -55,6 +58,7 @@ time, without stopping (owner: "ابدا ولا توقف"). Agreed order:
 - Nothing half-written is left: outputs are only written when a file is finished.
 - Toasts: `جارٍ الإيقاف…`, then `تم الإيقاف` (with how many files were already done, if
   any). When nothing is running: `ما فيه شغل الحين`.
-- How: `--stop` leaves a stop file in the app's data folder only while the worker holds its
-  lock; the worker checks it every second while whisper-cli runs and before each file,
-  and removes it when it finishes.
+- How: `--stop` leaves a stop file with the time in the app's data folder, only while the
+  worker holds its lock. The worker checks it every second while whisper-cli runs and
+  before each file, and removes it when it finishes. Only files queued before the stop are
+  cancelled: a file right-clicked after إيقاف still runs.
