@@ -22,6 +22,9 @@ FILES = {
     # Main model: Whisper large-v3-turbo, 8-bit (MIT).
     "turbo": (f"https://huggingface.co/ggerganov/whisper.cpp/resolve/{HF_WHISPER_COMMIT}/ggml-large-v3-turbo-q8_0.bin",
               "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1"),
+    # Lighter 5-bit turbo, for the comparison build (MIT). Hash printed by a CI run.
+    "turbo_q5": (f"https://huggingface.co/ggerganov/whisper.cpp/resolve/{HF_WHISPER_COMMIT}/ggml-large-v3-turbo-q5_0.bin",
+                 ""),
     # Small multilingual model, only for CI tests.
     "tiny": (f"https://huggingface.co/ggerganov/whisper.cpp/resolve/{HF_WHISPER_COMMIT}/ggml-tiny.bin",
              "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"),

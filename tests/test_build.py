@@ -81,3 +81,8 @@ def test_zip_has_the_package_files_at_its_root(tmp_path):
 
 def test_models_include_the_two_script_models():
     assert bp.MODELS["ggml-base-q8_0.bin"] == "base" and bp.MODELS["ggml-small-q8_0.bin"] == "small"
+
+
+def test_the_comparison_build_carries_both_turbo_models():
+    assert bp.MODELS["ggml-large-v3-turbo-q8_0.bin"] == "turbo"
+    assert bp.MODELS["ggml-large-v3-turbo-q5_0.bin"] == "turbo_q5"

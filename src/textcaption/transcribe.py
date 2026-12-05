@@ -24,6 +24,8 @@ log = logging.getLogger(__name__)
 
 # The owner's choice from comparison round 2 (run C): turbo, beam search, this prompt.
 MODEL = "ggml-large-v3-turbo-q8_0.bin"
+# Comparison build: the 8-bit model in use and a lighter 5-bit one; each present one runs.
+MAIN_MODELS = {"q8": MODEL, "q5": "ggml-large-v3-turbo-q5_0.bin"}
 VAD = "ggml-silero-v5.1.2.bin"
 # Whisper copies the style of its prompt: Gulf Arabic with English words kept in Latin letters.
 PROMPT = "هذا تسجيل باللهجة الخليجية، وفيه أحيانًا كلمات إنجليزية، مثل: meeting و project و deadline."
@@ -55,11 +57,30 @@ def heard_words(tools: Tools, settings: Settings, wav: Path, work: Path, home: P
     return result
 
 
+def timing_line(name: str, result: RunResult, audio_seconds: float) -> str:
+    """One line of a timing file: "q8  12.3 s  33.0 min/hour  device=gpu"."""
+    busy = result.seconds  # without whisper-cli's own timings, count the whole run
+    if result.load_seconds is not None and result.total_seconds is not None:
+        busy = result.total_seconds - result.load_seconds  # model loading left out, as in the comparisons
+    per_hour = busy / audio_seconds * 60 if audio_seconds > 0 else 0.0
+    return f"{name}  {result.seconds:.1f} s  {per_hour:.1f} min/hour  device={result.device}"
+
+
+def _texts(words, kinds: tuple[str, ...], title: str, prefs: Prefs) -> dict[str, str]:
+    texts = {}
+    if "srt" in kinds:
+        texts["srt"] = srt.render(captions.split_lines(words, prefs.line_length))
+    if "md" in kinds:
+        texts["md"] = markdown.render(title, markdown.paragraphs(words))
+    return texts
+
+
 def transcribe_file(src: Path, kinds: tuple[str, ...], tools: Tools, models: Path, home: Path, work: Path,
                     on_progress: Callable[[int], None] = lambda p: None,
                     on_cpu_fallback: Callable[[], None] = lambda: None, prefs: Prefs = Prefs(),
                     should_stop: Callable[[], bool] | None = None) -> dict[str, Path]:
     """kinds: ("srt",), ("md",) or ("srt", "md"). Returns the files written next to src."""
+    present = {name: f for name, f in MAIN_MODELS.items() if (models / f).is_file()}
     for name in (MODEL, VAD):
         if not (models / name).is_file():
             raise ToolMissing(name)
@@ -67,19 +88,27 @@ def transcribe_file(src: Path, kinds: tuple[str, ...], tools: Tools, models: Pat
     work.mkdir(parents=True, exist_ok=True)
     try:
         wav = work / "audio.wav"
-        to_wav(str(tools.ffmpeg), src, wav)
-        # beam search (whisper-cli's default), or greedy when the owner chose "fast"
-        settings = Settings(models / MODEL, True, models / VAD, PROMPT, greedy=prefs.fast)
-        words = heard_words(tools, settings, wav, work, home, on_progress, on_cpu_fallback,
-                            should_stop).transcript.words
-        if not words:
+        audio_seconds = to_wav(str(tools.ffmpeg), src, wav)
+        results = {}
+        for name, model in present.items():
+            # beam search (whisper-cli's default), or greedy when the owner chose "fast"
+            settings = Settings(models / model, True, models / VAD, PROMPT, greedy=prefs.fast)
+            results[name] = heard_words(tools, settings, wav, work, home, on_progress, on_cpu_fallback,
+                                        should_stop)
+        if not any(r.transcript.words for r in results.values()):
             raise NoSpeech()
-        texts = {}
-        if "srt" in kinds:
-            texts["srt"] = srt.render(captions.split_lines(words, prefs.line_length))
-        if "md" in kinds:
-            texts["md"] = markdown.render(src.stem, markdown.paragraphs(words))
-        return outputs.write_outputs(src, texts)
+        if len(results) == 1:
+            return outputs.write_outputs(src, _texts(results["q8"].transcript.words, kinds, src.stem, prefs))
+        # Comparison build: "<name> (q8).srt", "<name> (q5).srt"... and "<name> (model timing).txt".
+        # write_outputs names files after the path it is given, so give it the name with the suffix.
+        written = {}
+        for name, result in results.items():
+            out = outputs.write_outputs(src.with_name(f"{src.stem} ({name}){src.suffix}"),
+                                        _texts(result.transcript.words, kinds, src.stem, prefs))
+            written = written or out  # the first model's files go back to the caller
+        timing = "\n".join(timing_line(name, r, audio_seconds) for name, r in results.items()) + "\n"
+        outputs.write_outputs(src.with_name(f"{src.stem} (model timing){src.suffix}"), {"txt": timing})
+        return written
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

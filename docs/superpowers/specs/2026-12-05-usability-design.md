@@ -90,3 +90,16 @@ Script mode:
 Docs:
 - README-ar: what the folder mode skips; uninstall leaves `%LOCALAPPDATA%\TextCaption`
   (log and settings) to delete by hand.
+
+## 5. A lighter turbo model: comparison build (builder's calls)
+
+- Candidate: Whisper large-v3-turbo quantized to 5 bits (`ggml-large-v3-turbo-q5_0.bin`,
+  about 550 MB against 870 MB for the 8-bit model in use), from the same pinned Hugging
+  Face commit. The laptop's integrated graphics share the 8 GB of RAM, so a smaller model
+  may be faster and leaves more memory; it may also be a little less accurate.
+- The test build carries both. Every right-click file (srt, md or both) is done by each
+  model in turn and written as `<name> (q8).srt` / `<name> (q5).srt` (and `.md`), plus
+  `<name> (model timing).txt` with each model's time, minutes per hour of speech and
+  device. This takes about twice as long: test build only.
+- The owner compares accuracy (as in round 2) and speed; the release keeps one model.
+- Captions from a script are unchanged (they use the small models).

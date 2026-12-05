@@ -17,7 +17,7 @@ from textcaption.captions import script_lines
 from textcaption.prefs import Prefs
 from textcaption.script import read_script, script_words
 from textcaption.tools import ToolMissing, Tools
-from textcaption.transcribe import VAD, NoSpeech, heard_words
+from textcaption.transcribe import VAD, NoSpeech, heard_words, timing_line
 from textcaption.whisper import RunResult, Settings
 
 SCRIPT_MODELS = {"base": "ggml-base-q8_0.bin", "small": "ggml-small-q8_0.bin"}
@@ -33,12 +33,7 @@ def _language(text: str) -> str:
 
 
 def _timing_line(name: str, result: RunResult, audio_seconds: float, share: float) -> str:
-    busy = result.seconds  # without whisper-cli's own timings, count the whole run
-    if result.load_seconds is not None and result.total_seconds is not None:
-        busy = result.total_seconds - result.load_seconds  # model loading left out, as in the comparison
-    per_hour = busy / audio_seconds * 60 if audio_seconds > 0 else 0.0
-    return (f"{name}  {result.seconds:.1f} s  {per_hour:.1f} min/hour  device={result.device}"
-            f"  matched {share:.0%}")
+    return f"{timing_line(name, result, audio_seconds)}  matched {share:.0%}"
 
 
 def caption_from_script(media: Path, script_path: Path, tools: Tools, models: Path, home: Path, work: Path,
