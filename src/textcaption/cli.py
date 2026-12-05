@@ -1,0 +1,295 @@
+"""Entry point: run.py [--output srt|md|both] [--install|--uninstall|--setup] PATH..."""
+
+import argparse
+import logging
+import os
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+from typing import Callable
+
+from textcaption import gpustate, notify, outputs, paths, shellmenu
+from textcaption.formats import SUPPORTED_EXTS
+from textcaption.jobqueue import STALE_REASON, Job, WorkerReport, enqueue, run_worker
+from textcaption.paths import app_home, install_dir, log_path, models_dir, package_root
+from textcaption.tools import find_tools
+from textcaption.transcribe import arabic_reason, transcribe_file
+
+log = logging.getLogger("textcaption")
+
+PROGRESS_TAG = "progress"  # progress toasts share this tag, so each one replaces the last
+PROGRESS_STEP = 10  # percent between progress toasts
+# --output value → which files to write
+KINDS = {"srt": ("srt",), "md": ("md",), "both": ("srt", "md")}
+
+
+def _setup_logging() -> None:
+    path = str(log_path())
+    root = logging.getLogger()
+    for h in list(root.handlers):
+        if getattr(h, "_textcaption", False):
+            if h.baseFilename == path:
+                return
+            root.removeHandler(h)
+            h.close()
+    handler = logging.FileHandler(path, encoding="utf-8")
+    handler._textcaption = True
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+
+def _parse(argv):
+    p = _Parser(prog="TextCaption", add_help=False)
+    p.add_argument("--output", default="both", choices=list(KINDS))
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--install", action="store_true")
+    g.add_argument("--uninstall", action="store_true")
+    g.add_argument("--setup", action="store_true")  # TextCaption.cmd double-click: install with a window
+    p.add_argument("paths", nargs="*")
+    return p.parse_args(argv)
+
+
+# --- install / update -------------------------------------------------------------------------
+
+RENAME_RETRY_DELAY = 0.5  # seconds between tries while the closed old version releases its files
+
+
+def _rename(a: Path, b: Path) -> None:
+    a.rename(b)
+
+
+def _process_query(folder: Path) -> str:
+    """PowerShell that prints the PIDs of processes whose program file is inside folder."""
+    quoted = str(folder).replace("'", "''")  # PowerShell escapes ' by doubling it
+    return (
+        "Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("
+        f"'{quoted}\\', [StringComparison]::OrdinalIgnoreCase) }} | ForEach-Object {{ $_.Id }}"
+    )
+
+
+def _processes_running_from(folder: Path) -> list[int]:
+    """PIDs of programs started from inside folder (an older TextCaption, ffmpeg or whisper-cli)."""
+    if sys.platform != "win32":
+        return []
+    result = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", _process_query(folder)],
+        capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    return [int(x) for x in result.stdout.split() if x.isdigit() and int(x) != os.getpid()]
+
+
+def _stop_processes_in(folder: Path) -> int:
+    pids = _processes_running_from(folder)
+    for pid in pids:
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True,
+                       creationflags=subprocess.CREATE_NO_WINDOW)
+    return len(pids)
+
+
+def _close_running(folder: Path, say) -> None:
+    """Close an older copy still running from folder (Windows lets the folder be renamed
+    while it runs, so it would keep running from the old files)."""
+    if not folder.exists():
+        return
+    closed = _stop_processes_in(folder)
+    if closed:
+        say(f"\nClosed {closed} running older TextCaption process(es).", end=" ", flush=True)
+        log.info("closed %d running old process(es) in %s", closed, folder)
+
+
+def _move_aside(target: Path, old: Path) -> None:
+    """Rename the old install out of the way, retrying while closed processes release files."""
+    for attempt in range(10):
+        try:
+            _rename(target, old)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(RENAME_RETRY_DELAY)
+
+
+def _copy_package(src: Path, target: Path, say=lambda *a, **k: None) -> None:
+    """Install a fresh copy, replacing an older one automatically (closing it if it runs)."""
+    staging = target.with_name(target.name + ".new")
+    old = target.with_name(target.name + ".old")
+    shutil.rmtree(staging, ignore_errors=True)
+    shutil.copytree(src, staging)
+    if target.exists():
+        _close_running(old, say)  # leftovers of an earlier update
+        shutil.rmtree(old, ignore_errors=True)
+        _close_running(target, say)
+        _move_aside(target, old)
+    staging.rename(target)
+    shutil.rmtree(old, ignore_errors=True)
+
+
+def _english_reason(exc: BaseException) -> str:
+    import errno
+
+    if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+        return "not enough free disk space"
+    if isinstance(exc, PermissionError):
+        return "files are in use; wait for running jobs to finish and try again"
+    return "unexpected error"
+
+
+def _arabic_install_reason(exc: BaseException) -> str:
+    import errno
+
+    if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+        return "المساحة غير كافية على القرص"
+    if isinstance(exc, PermissionError):
+        return "الملفات مستخدمة حاليًا. انتظر انتهاء المعالجة وحاول مرة ثانية"
+    return str(exc)
+
+
+def _self_install(console: bool = False) -> int:
+    """Double-clicked TextCaption.cmd: copy the package to the install folder and add the menu.
+
+    console=True: every step is printed in the window (English: the console can't show Arabic).
+    """
+    say = print if console else (lambda *a, **k: None)
+    src, target = package_root(), install_dir()
+    installed = [target / p.relative_to(src) for p in paths.launcher()]
+    say("TextCaption setup\n")
+    try:
+        if src.resolve() != target.resolve():
+            notify.notify(notify.TITLE, "جارٍ التثبيت…")
+            say(f"{'Updating' if target.exists() else 'Installing to'} {target} ...", end=" ", flush=True)
+            _copy_package(src, target, say)
+            say("done")
+        say("Right-click menu ...", end=" ", flush=True)
+        shellmenu.install(installed)
+        say("done")
+    except OSError as exc:
+        log.exception("self-install failed")
+        say(f"\nFAILED: {_english_reason(exc)}\n  details: {exc}")
+        notify.notify(notify.TITLE, f"تعذّر التثبيت: {_arabic_install_reason(exc)}")
+        return 1
+    gpustate.forget(app_home())  # a new version (or a new driver) gets the graphics chip again
+    log.info("installed to %s", target)
+    say("\nReady. Right-click any audio or video file and choose the text menu.")
+    say("You can delete the downloaded zip and folder now.")
+    notify.notify(notify.TITLE, "تم التثبيت. اضغط بالزر الأيمن على أي ملف صوت أو فيديو ← استخراج النص")
+    return 0
+
+
+def _shell(install: bool) -> int:
+    if paths.launcher() is None:
+        log.error("--install/--uninstall only work from the packaged app")
+        return 2
+    try:
+        if install:
+            shellmenu.install(paths.launcher())
+            notify.notify(notify.TITLE, "تم تثبيت قائمة استخراج النص")
+        else:
+            shellmenu.uninstall()
+            notify.notify(notify.TITLE, "تمت إزالة قائمة استخراج النص")
+    except OSError as exc:
+        log.exception("shell menu change failed")
+        notify.notify(notify.TITLE, f"تعذّر تعديل القائمة: {exc}")
+        return 1
+    return 0
+
+
+# --- processing -------------------------------------------------------------------------------
+
+def _progress_toasts(name: str, show) -> Callable[[int], None]:
+    """on_progress for one file: a toast at most every PROGRESS_STEP percent (and at 100%)."""
+    last = {"shown": 0}
+
+    def on_progress(percent: int) -> None:
+        if percent >= last["shown"] + PROGRESS_STEP or (percent == 100 and last["shown"] < 100):
+            last["shown"] = percent
+            show(f"{name}: {percent}%")
+    return on_progress
+
+
+def _progress(message: str) -> None:
+    notify.notify(notify.TITLE, message, tag=PROGRESS_TAG)
+
+
+def _handle(job: Job) -> str:
+    """Transcribe one queued file; failures are raised with a short Arabic reason for the toast.
+    Returns what the final toast shows: the file written ("<name>.srt", or "<name>.srt و .md")."""
+    t0 = time.perf_counter()
+    src = Path(job.path)
+    _progress(f"جارٍ استخراج النص: {src.name}")
+    try:
+        written = transcribe_file(
+            src, KINDS[job.output], find_tools(), models_dir(), app_home(),
+            app_home() / "tmp" / uuid.uuid4().hex,
+            on_progress=_progress_toasts(src.name, _progress),
+            on_cpu_fallback=lambda: _progress("كرت الشاشة ما اشتغل، أكمل على المعالج (أبطأ)"))
+    except Exception as exc:
+        log.exception("failed %s (output=%s)", job.path, job.output)
+        raise RuntimeError(arabic_reason(exc)) from exc
+    log.info("done %s -> %s (%.1fs)", job.path, [p.name for p in written.values()], time.perf_counter() - t0)
+    first = next(iter(written.values()))
+    return str(first) + (" و .md" if len(written) == 2 else "")
+
+
+def _on_worker_start() -> None:
+    # Only the worker holding the lock uses tmp/, so anything there was left by a killed job
+    # (an update closes a running copy, logoff, power loss): a WAV of up to ~115 MB per hour.
+    shutil.rmtree(app_home() / "tmp", ignore_errors=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    _setup_logging()
+    try:
+        args = _parse(argv)
+    except ValueError as exc:
+        log.error("usage error: %s (argv=%r)", exc, argv)
+        return 2
+    if args.install or args.uninstall:
+        return _shell(args.install)
+    if args.setup:
+        return _self_install(console=True)
+    if not args.paths:
+        if paths.launcher() is not None:
+            return _self_install()  # the packaged app was started with no files
+        log.error("usage error: no files given")
+        return 2
+
+    rejected: list[tuple[str, str]] = []
+    jobs: list[Job] = []
+    for raw in args.paths:
+        path = Path(raw)
+        if not path.is_file():
+            rejected.append((raw, "الملف غير موجود"))
+        elif path.suffix.lower() not in SUPPORTED_EXTS:
+            rejected.append((raw, "نوع غير مدعوم"))
+        else:
+            jobs.append(Job(str(path.resolve()), args.output))
+    for raw, reason in rejected:
+        log.warning("rejected %s: %s", raw, reason)
+
+    home = app_home()
+    owned = enqueue(home, jobs) if jobs else []
+    report = run_worker(
+        home,
+        _handle,
+        on_start=_on_worker_start,
+        owned=owned,
+    )
+    for path, reason in report.failed:
+        if reason == STALE_REASON:  # a job killed mid-way: remove its half-written output
+            outputs.remove_partials(Path(path))
+    if not report.ran:
+        report = WorkerReport(ran=bool(rejected))
+    report.failed = rejected + report.failed
+    if report.ran:
+        notify.notify(*notify.summary(report))
+    return 1 if report.failed else 0
