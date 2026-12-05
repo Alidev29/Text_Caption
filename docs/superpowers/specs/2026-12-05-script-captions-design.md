@@ -111,6 +111,10 @@ ends. Inside a sentence, its caption lines share its time in proportion to their
 
 ### Lines
 
+A single line break in the script does not start a new caption line; only a blank line
+(a new paragraph) does (owner). Everything else follows the existing caption rules: at
+most 42 characters, and connector words move to the next line.
+
 The existing caption rules apply to the timed script words. The script adds two things
 Whisper's output did not have: its punctuation (the rule "break after punctuation once the
 line is half full" now has something to work with) and its line breaks (a new paragraph
