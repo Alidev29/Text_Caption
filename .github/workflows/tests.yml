@@ -20,11 +20,6 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: TEMPORARY print the hashes of the script models (Hugging Face is blocked where this was written)
-        run: |
-          python scripts/fetch.py base cache || true
-          python scripts/fetch.py small cache || true
-
       - name: Unit tests
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
