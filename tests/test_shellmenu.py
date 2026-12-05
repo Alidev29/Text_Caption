@@ -59,7 +59,11 @@ def test_install_uninstall_roundtrip_in_registry():
     key = BASE.format(ext=".wav") + r"\shell\3both\command"
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
         assert winreg.QueryValueEx(k, None)[0] == r'"C:\P\python\pythonw.exe" "C:\P\app\run.py" --output both "%1"'
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, FOLDER_BASE + r"\shell\1srt\command") as k:
+        assert winreg.QueryValueEx(k, None)[0].endswith('--output srt "%1"')
     uninstall()
+    with pytest.raises(FileNotFoundError):
+        winreg.OpenKey(winreg.HKEY_CURRENT_USER, FOLDER_BASE)
     with pytest.raises(FileNotFoundError):
         winreg.OpenKey(winreg.HKEY_CURRENT_USER, BASE.format(ext=".wav"))
     uninstall()  # second uninstall is a no-op
