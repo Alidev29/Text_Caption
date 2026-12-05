@@ -46,3 +46,9 @@ def test_the_two_script_models_are_pinned():
     for name in ("base", "small"):
         url, sha = fetch.FILES[name]
         assert fetch.HF_WHISPER_COMMIT in url and len(sha) == 64 and int(sha, 16) >= 0
+
+
+def test_the_lighter_turbo_is_pinned():
+    url, sha = fetch.FILES["turbo_q5"]
+    assert url.endswith("ggml-large-v3-turbo-q5_0.bin") and fetch.HF_WHISPER_COMMIT in url
+    assert len(sha) == 64

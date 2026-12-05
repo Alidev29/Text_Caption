@@ -32,6 +32,7 @@ class RunResult:
     device: str                          # "gpu" or "cpu": what whisper-cli really used
     load_seconds: float | None = None    # model loading, from whisper-cli's own timings
     total_seconds: float | None = None   # loading + transcription, from the same timings
+    graphics_failed: bool = False        # the graphics chip was tried first and failed (CPU redo)
 
 
 class Stopped(Exception):

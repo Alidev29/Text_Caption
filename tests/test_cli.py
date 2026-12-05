@@ -396,3 +396,20 @@ def test_folder_mode_copes_with_unusual_digits_in_names(tmp_path):
     names = [Path(j.path).name for j in cli._folder_jobs(tmp_path, "srt", tmp_path / "home")]
     assert sorted(names) == sorted(["x1²2.mp3", "درس ٢.mp3", "درس ١٠.mp3"])
     assert names.index("درس ٢.mp3") < names.index("درس ١٠.mp3")
+
+
+def test_folder_mode_counts_comparison_files_as_done(tmp_path):
+    (tmp_path / "درس 1.mp4").write_bytes(b"x")
+    (tmp_path / "درس 1 (q8).srt").write_text("done", encoding="utf-8")
+    assert cli._folder_jobs(tmp_path, "srt", tmp_path / "home") == []
+
+
+@pytest.mark.ffmpeg
+def test_progress_names_the_model_in_the_comparison(app, monkeypatch):
+    from textcaption.transcribe import MAIN_MODELS
+    tmp, toasts, clip = app
+    (tmp / "models" / MAIN_MODELS["q5"]).write_bytes(b"model")
+    monkeypatch.setenv("FAKE_WHISPER_PROGRESS", "1")
+    assert cli.main(["--output", "srt", str(clip)]) == 0
+    progress = [m for m, tag in toasts if tag == "progress" and m.endswith("%")]
+    assert progress[0] == "درس 1.mp3 (q8): 25%" and "درس 1.mp3 (q5): 25%" in progress
