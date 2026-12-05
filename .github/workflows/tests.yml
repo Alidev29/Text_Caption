@@ -20,9 +20,6 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: TEMPORARY print the hash of the lighter turbo model
-        run: python scripts/fetch.py turbo_q5 cache || true
-
       - name: Unit tests
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
