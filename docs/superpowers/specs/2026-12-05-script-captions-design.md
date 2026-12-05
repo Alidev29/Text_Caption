@@ -101,6 +101,9 @@ ends. Inside a sentence, its caption lines share its time in proportion to their
     words), they share that stretch of time in proportion to their length;
   - if there is no speech there (the owner skipped it), they are dropped.
   When unsure, a caption for something said in other words beats a missing caption.
+- Stumbles (owner): the owner may repeat two or three words and carry on; they don't
+  redo whole sentences. Repeated words simply fall inside the sentence's time span; no
+  special handling for retakes.
 - Speech with no script words in it gets no captions.
 - If almost nothing matches (wrong script for this video), the job fails with the toast
   `السكربت ما يطابق الكلام في المقطع`.
@@ -112,10 +115,20 @@ Whisper's output did not have: its punctuation (the rule "break after punctuatio
 line is half full" now has something to work with) and its line breaks (a new paragraph
 in the script always starts a new caption line).
 
+## Notes in the script
+
+The owner mostly writes no notes (headings, "(لقطة شاشة)", brackets) in scripts, so the
+script text is used exactly as written; there is no rule that drops bracketed text (owner).
+
 ## Speed
 
-Target: at most about 10 minutes per hour of speech on the owner's laptop. The model is
-the builder's choice (below), checked on the owner's own clip.
+Target: at most about 10 minutes per hour of speech on the owner's laptop.
+
+**The model is picked on the owner's laptop first (owner agreed):** the first test zip
+carries two small models, and the Send to item writes one `.srt` per model
+(`<name> (base).srt`, `<name> (small).srt`) plus their times. The owner picks; the release
+zip carries one model. If neither model meets both the timing and the speed target,
+correct timing wins over speed (owner).
 
 ## Testing
 
@@ -130,9 +143,8 @@ the builder's choice (below), checked on the owner's own clip.
 
 ## Left to the builder
 
-- The small model: Whisper base or small (multilingual), quantized, from the same pinned
-  Hugging Face source; pick the one that keeps timing right on the owner's clip within
-  the speed target.
+- Which two small models go into the test zip (e.g. Whisper base and small, multilingual,
+  quantized, from the same pinned Hugging Face source).
 - Whether to pass part of the script as Whisper's prompt (it may make heard words closer
   to the script).
 - The "close enough" threshold and how much "no speech" means a skipped part.
