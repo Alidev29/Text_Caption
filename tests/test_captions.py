@@ -1,4 +1,4 @@
-from textcaption.captions import MAX_CHARS, MAX_SECONDS, split_lines
+from textcaption.captions import MAX_CHARS, MAX_SECONDS, is_connector, split_lines
 from textcaption.words import Line, Word
 
 
@@ -45,3 +45,96 @@ def test_lines_never_overlap():
     ws = [w(0, .5, "x" * 30), w(.4, .9, "y" * 30)]  # second would overflow MAX_CHARS
     first, second = split_lines(ws)
     assert first.end <= second.start == .4
+
+
+def _words(text, step=0.3):
+    """One Word per space-separated token, back to back, step seconds each."""
+    return [Word(i * step, (i + 1) * step, t) for i, t in enumerate(text.split())]
+
+
+def test_line_never_ends_with_a_connector():
+    lines = split_lines(_words("تكون هذه المهام بسيطة مثل تحريك الاشياء او معقدة مثل اجراء العمليات الجراحية او استكشاف الفضاء"))
+    assert lines[0].text == "تكون هذه المهام بسيطة مثل تحريك الاشياء"
+    assert lines[1].text.startswith("او معقدة")
+    assert all(not is_connector(l.text.split()[-1]) for l in lines[:-1])
+
+
+def test_two_connectors_move_together():
+    lines = split_lines(_words("انسان اهلي يمشي ويتكلم مثل البشر لكن في الواقع مفهوم الروبوتات اكبر بكثير من كذا"))
+    assert lines[0].text == "انسان اهلي يمشي ويتكلم مثل البشر"
+    assert lines[1].text.startswith("لكن في الواقع")
+
+
+def test_moved_words_count_toward_the_next_line():
+    lines = split_lines(_words("انسان اهلي يمشي ويتكلم مثل البشر لكن في الواقع مفهوم الروبوتات اكبر بكثير من كذا الروبوتات هو"))
+    assert all(len(l.text) <= MAX_CHARS for l in lines)
+
+
+def test_hamza_and_punctuation_forms_are_connectors():
+    assert is_connector("أو") and is_connector("إلى") and is_connector("لأن،") and is_connector("في")
+    assert not is_connector("وممكن") and not is_connector("مثلا") and not is_connector("فيه")
+    assert not is_connector("اليوم") and not is_connector("in")
+
+
+def test_english_connectors_any_case():
+    assert is_connector("and") and is_connector("The") and is_connector("OF,") and is_connector("because")
+    for word in ("in", "on", "so", "this", "that", "android", "theory"):
+        assert not is_connector(word)
+
+
+def test_english_line_never_ends_with_a_connector():
+    lines = split_lines(_words("today we are going to talk about one of the most exciting fields in technology and robotics"))
+    assert all(not is_connector(l.text.split()[-1]) for l in lines[:-1])
+    assert all(len(l.text) <= MAX_CHARS for l in lines)
+
+
+def test_line_of_only_connectors_is_not_emptied():
+    words = [Word(0.0, 0.2, "و"), Word(0.2, 0.4, "في"), Word(2.0, 2.3, "البيت")]  # 1.6 s silence after "في"
+    assert [l.text for l in split_lines(words)] == ["و في", "البيت"]
+
+
+def test_last_line_may_end_with_a_connector():
+    assert split_lines(_words("نروح او"))[-1].text == "نروح او"
+
+
+def test_english_words_and_mid_line_و_are_untouched():
+    lines = split_lines(_words("مثل mechanical engineering و electrical engineering و computer science"))
+    assert [l.text for l in lines] == ["مثل mechanical engineering و electrical", "engineering و computer science"]
+
+
+def test_timing_follows_the_moved_word():
+    lines = split_lines(_words("تكون هذه المهام بسيطة مثل تحريك الاشياء او معقدة"))
+    assert lines[1].start == lines[0].end  # "او" now starts line 2 at its own time
+
+
+def test_connector_before_a_long_silence_stays_on_its_line():
+    # moving it would show the next line during the silence (and over 6 s)
+    words = [w(0.0, 0.3, "انا"), w(0.3, 0.6, "رايح"), w(0.6, 0.9, "الى"), w(9.0, 9.5, "البيت")]
+    lines = split_lines(words)
+    assert [l.text for l in lines] == ["انا رايح الى", "البيت"]
+    assert all(l.end - l.start <= MAX_SECONDS for l in lines)
+
+
+def test_connector_before_a_short_hesitation_pause_stays_too():
+    words = _words("انا ما كنت متأكد يعني") + [w(3.0, 3.3, "بس"), w(3.3, 3.6, "قلت"), w(3.6, 3.9, "اجرب")]
+    assert split_lines(words)[1].start == 3.0  # the next line starts when the speech does
+
+
+def test_word_ending_a_sentence_is_not_a_connector():
+    assert not is_connector("من؟") and not is_connector("هذا.") and not is_connector("who?")
+    assert is_connector("لكن،") and is_connector("OF,")
+    lines = split_lines(_words("والله ما كنت اعرف عن هذا. بعدين عرفت كل شي من صاحبي"))
+    assert lines[0].text == "والله ما كنت اعرف عن هذا."
+
+
+def test_punctuated_connector_does_not_flash_on_its_own_line():
+    words = _words("الموضوع كان سهل وواضح جدا لكن،") + [w(5.1, 5.4, "في"), w(5.4, 5.7, "الواقع")]
+    assert "لكن،" not in [l.text for l in split_lines(words)]
+
+
+def test_moving_words_pushes_the_rest_onto_the_next_line():
+    # "او" moves down, so line 2 fills up one word earlier than it would have
+    lines = split_lines(_words("تكون هذه المهام بسيطة مثل تحريك الاشياء او معقدة مثل اجراء العمليات الجراحية او استكشاف الفضاء"))
+    assert [l.text for l in lines] == ["تكون هذه المهام بسيطة مثل تحريك الاشياء",
+                                       "او معقدة مثل اجراء العمليات الجراحية",
+                                       "او استكشاف الفضاء"]
