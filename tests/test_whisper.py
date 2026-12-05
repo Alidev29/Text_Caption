@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from textcaption.whisper import (Settings, WhisperFailed, command, default_threads,
+from textcaption.whisper import (Settings, WhisperFailed, command, default_threads, progress_from_line,
                                  device_from_log, run, timings)
 
 S = Settings(Path("m.bin"), gpu=True, vad_model=Path("v.bin"))
@@ -109,3 +109,27 @@ def test_greedy_uses_a_single_beam():
     assert "-bs" not in command(Path("w.exe"), S, Path("a.wav"), Path("o"), 8)
     cmd = command(Path("w.exe"), replace(S, greedy=True), Path("a.wav"), Path("o"), 8)
     assert cmd[cmd.index("-bs") + 1] == "1"
+
+
+def test_command_asks_for_progress():
+    assert "-pp" in command(Path("w.exe"), S, Path("a.wav"), Path("o"), 8)
+
+
+def test_progress_from_line():
+    assert progress_from_line("whisper_print_progress_callback: progress =  35%") == 35
+    assert progress_from_line("whisper_full: progress = 100%") == 100
+    assert progress_from_line("whisper_backend_init_gpu: using Vulkan0 backend") is None
+
+
+def test_run_reports_progress(fake_whisper, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_PROGRESS", "1")  # the fake prints 25, 50, 75, 100
+    seen = []
+    run(fake_whisper, S, tmp_path / "a.wav", tmp_path, on_progress=seen.append)
+    assert seen == [25, 50, 75, 100]
+
+
+def test_run_still_reads_device_and_timings_with_progress(fake_whisper, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_PROGRESS", "1")
+    monkeypatch.setenv("FAKE_WHISPER_TIMINGS", "1")
+    r = run(fake_whisper, S, tmp_path / "a.wav", tmp_path)
+    assert r.device == "gpu" and r.load_seconds == 1.5
