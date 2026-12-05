@@ -1,9 +1,10 @@
 """Check that every DLL the portable package's binaries import can be found on a clean PC.
 
-    python scripts/check_dlls.py DIR/TextCaption-compare
+    python scripts/check_dlls.py DIR/TextCaption
 
 A DLL import is fine when the file is next to the binary that imports it (for Python
-modules: also next to python.exe) or when Windows itself always ships it.
+modules: also next to python.exe, and for the wheels in app/: anywhere in app/) or when
+Windows itself always ships it.
 Anything else (e.g. MSVCP140.dll from the Visual C++ redistributable) only works on PCs that
 happen to have it installed, so the build must include it. Exit code 1 lists the missing ones.
 """
@@ -45,14 +46,17 @@ def is_found(binary: PurePath, dll: str, files_by_dir: dict[PurePath, set[str]])
     """Would Windows find dll when loading binary? It looks next to the program (and in Windows).
 
     binary and the keys of files_by_dir are paths inside the package. Python modules under
-    python/ are loaded by python.exe, so they also find the DLLs next to it.
+    python/ and app/ are loaded by python.exe, so they also find the DLLs next to it; the
+    wheels in app/ may also add their own DLL folders.
     """
     if is_windows_dll(dll):
         return True
     dll = dll.lower()
     folders = [binary.parent]
-    if binary.parts[0] == "python":
+    if binary.parts[0] in ("python", "app"):
         folders.append(PurePath("python"))
+    if binary.parts[0] == "app":
+        folders += [f for f in files_by_dir if f.parts[:1] == ("app",)]
     return any(dll in files_by_dir.get(folder, set()) for folder in folders)
 
 
