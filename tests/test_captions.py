@@ -1,4 +1,5 @@
-from textcaption.captions import MAX_CHARS, MAX_SECONDS, is_connector, split_lines
+from textcaption.captions import MAX_CHARS, MAX_SECONDS, is_connector, script_lines, split_lines
+from textcaption.script import ScriptWord
 from textcaption.words import Line, Word
 
 
@@ -138,3 +139,21 @@ def test_moving_words_pushes_the_rest_onto_the_next_line():
     assert [l.text for l in lines] == ["تكون هذه المهام بسيطة مثل تحريك الاشياء",
                                        "او معقدة مثل اجراء العمليات الجراحية",
                                        "او استكشاف الفضاء"]
+
+
+def test_script_paragraph_always_starts_a_new_line():
+    timed = [(ScriptWord("اول", 0), Word(0, .3, "اول")), (ScriptWord("فقرة", 0), Word(.3, .6, "فقرة")),
+             (ScriptWord("ثانية", 1), Word(.6, .9, "ثانية"))]
+    assert [l.text for l in script_lines(timed)] == ["اول فقرة", "ثانية"]
+
+
+def test_script_punctuation_breaks_lines():
+    text = "هذي جملة اولى طويلة شوي عن الموضوع. وهذي جملة ثانية بعدها"
+    timed = [(ScriptWord(t, 0), Word(i * .3, (i + 1) * .3, t)) for i, t in enumerate(text.split())]
+    assert script_lines(timed)[0].text.endswith("الموضوع.")
+
+
+def test_script_lines_never_overlap_across_paragraphs():
+    timed = [(ScriptWord("اول", 0), Word(0, .5, "اول")), (ScriptWord("ثاني", 1), Word(.4, .8, "ثاني"))]
+    lines = script_lines(timed)
+    assert lines[0].end <= lines[1].start
