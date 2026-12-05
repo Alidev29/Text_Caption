@@ -7,12 +7,15 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
 from textcaption.audio import NO_WINDOW
 from textcaption.whisperjson import Transcript, parse
+
+# One word as whisper-cli prints it while it works: "[00:01:02.340 --> 00:01:02.900]  text".
+_LIVE_WORD = re.compile(r"^\[(\d+):(\d\d):(\d\d)\.(\d{3}) --> (\d+):(\d\d):(\d\d)\.(\d{3})\]  (.*)$")
 
 
 @dataclass(frozen=True)
@@ -32,7 +35,8 @@ class RunResult:
     device: str                          # "gpu" or "cpu": what whisper-cli really used
     load_seconds: float | None = None    # model loading, from whisper-cli's own timings
     total_seconds: float | None = None   # loading + transcription, from the same timings
-    graphics_failed: bool = False        # the graphics chip was tried first and failed (CPU redo)
+    graphics_failed: bool = False        # the graphics chip failed; what it heard was kept, the rest done on the CPU
+    heard: list = field(default_factory=list)  # the words as printed while it worked (segment dicts)
 
 
 class Stopped(Exception):
@@ -40,7 +44,16 @@ class Stopped(Exception):
 
 
 class WhisperFailed(Exception):
-    """whisper-cli failed; the message has its exit code and the end of its error output."""
+    """whisper-cli failed; the message has its exit code and the end of its error output.
+    What it got done before failing, so the rest can be done elsewhere:
+    heard: the words it printed (segment dicts); language: the one it detected; percent: its last progress."""
+
+    def __init__(self, message: str, heard: list | None = None, language: str | None = None,
+                 percent: int | None = None):
+        super().__init__(message)
+        self.heard = heard or []
+        self.language = language
+        self.percent = percent
 
 
 def command(exe: Path, s: Settings, wav: Path, out_prefix: Path, threads: int) -> list[str]:
@@ -62,6 +75,23 @@ def progress_from_line(line: str) -> int | None:
     """35 from "whisper_print_progress_callback: progress =  35%"; None for other lines."""
     m = re.search(r"progress =\s*(\d+)%", line)
     return int(m.group(1)) if m else None
+
+
+def segment_from_line(line: str) -> dict | None:
+    """A word printed live, in the JSON's shape ({"text", "offsets": {"from", "to"}} in ms); None otherwise."""
+    m = _LIVE_WORD.match(line.rstrip("\r\n"))
+    if not m:
+        return None
+    h0, m0, s0, ms0, h1, m1, s1, ms1 = (int(x) for x in m.groups()[:8])
+    return {"text": m.group(9),
+            "offsets": {"from": ((h0 * 60 + m0) * 60 + s0) * 1000 + ms0,
+                        "to": ((h1 * 60 + m1) * 60 + s1) * 1000 + ms1}}
+
+
+def language_from_log(log: str) -> str | None:
+    """"ar" from "whisper_full_with_state: auto-detected language: ar (p = 0.97)"; None if not there."""
+    m = re.search(r"auto-detected language: (\w+)", log)
+    return m.group(1) if m else None
 
 
 def default_threads() -> int:
@@ -116,14 +146,21 @@ def run(exe: Path, s: Settings, wav: Path, work: Path, *, hidden: bool = True,
                             creationflags=_creationflags(hidden),
                             start_new_session=sys.platform != "win32")  # lets a stop close its whole group
     lines: list[str] = []
+    heard: list[dict] = []
+    last_percent: list[int] = []  # a list so the reader thread can change it
 
     def read() -> None:  # in a thread, so the main loop can still tick while it waits
         for raw in proc.stdout:
             line = raw.decode("utf-8", errors="replace")
             lines.append(line)
+            segment = segment_from_line(line)
+            if segment:
+                heard.append(segment)
             percent = progress_from_line(line)
-            if percent is not None and on_progress:
-                on_progress(percent)
+            if percent is not None:
+                last_percent[:] = [percent]
+                if on_progress:
+                    on_progress(percent)
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
@@ -146,7 +183,9 @@ def run(exe: Path, s: Settings, wav: Path, work: Path, *, hidden: bool = True,
     seconds = time.perf_counter() - t0
     log = "".join(lines)
     if proc.returncode != 0 or not out_json.exists():
-        tail = " | ".join(log.strip().splitlines()[-3:])
-        raise WhisperFailed(exit_text(proc.returncode) + (f": {tail}" if tail else ""))
+        messages = [line for line in log.strip().splitlines() if not segment_from_line(line)]  # not the words
+        tail = " | ".join(messages[-3:])
+        raise WhisperFailed(exit_text(proc.returncode) + (f": {tail}" if tail else ""), heard,
+                            language_from_log(log), last_percent[0] if last_percent else None)
     load, total = timings(log)
-    return RunResult(parse(out_json.read_bytes()), seconds, device_from_log(log), load, total)
+    return RunResult(parse(out_json.read_bytes()), seconds, device_from_log(log), load, total, heard=heard)

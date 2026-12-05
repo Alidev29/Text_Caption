@@ -11,7 +11,7 @@ from textcaption.gpustate import gpu_allowed
 from textcaption.outputs import CannotWrite
 from textcaption.tools import Tools, ToolMissing
 from textcaption.transcribe import MODEL, PROMPT, VAD, NoSpeech, arabic_reason, transcribe_file
-from textcaption.whisper import WhisperFailed
+from textcaption.whisper import Stopped, WhisperFailed
 
 DATA = Path(__file__).parent / "data"
 
@@ -95,6 +95,89 @@ def test_gpu_failure_redoes_the_file_on_cpu_and_is_remembered(clip, tools, model
     assert not gpu_allowed(home)
     transcribe_file(clip, ("srt",), tools, models, home, work)  # next file: straight to the CPU
     assert ["-ng" in c for c in _calls(log)][2:] == [True]
+
+
+@pytest.fixture
+def gpu_fails_midway(monkeypatch, tmp_path):
+    """The graphics chip hears 2 of 4 words (to 1.0 s) and fails; the CPU gets the rest from 1.0 s."""
+    monkeypatch.setenv("FAKE_WHISPER_JSON", str(DATA / "whisper_gpu_part.json"))
+    monkeypatch.setenv("FAKE_WHISPER_CPU_JSON", str(DATA / "whisper_cpu_rest.json"))
+    monkeypatch.setenv("FAKE_WHISPER_FAIL", "gpu-mid")
+    monkeypatch.setenv("FAKE_WHISPER_HEARD", "2")
+    wav_log = tmp_path / "wav_seconds.txt"
+    monkeypatch.setenv("FAKE_WHISPER_WAV_LOG", str(wav_log))
+    return wav_log
+
+
+@pytest.mark.ffmpeg
+def test_gpu_failure_midway_keeps_what_was_heard_and_does_only_the_rest_on_cpu(
+        clip, tools, models, home, work, log, gpu_fails_midway):
+    fell_back = []
+    out = transcribe_file(clip, ("srt",), tools, models, home, work, on_cpu_fallback=lambda: fell_back.append(1))
+    assert fell_back == [1] and ["-ng" in c for c in _calls(log)] == [False, True]
+    seconds = [float(x) for x in gpu_fails_midway.read_text().split()]
+    assert abs(seconds[0] - 3.0) < 0.05 and abs(seconds[1] - 2.0) < 0.05  # the CPU only gets 1.0 s onwards
+    text = out["srt"].read_text("utf-8")
+    assert "واحد اثنين ثلاثة أربعة" in text  # heard on the graphics chip + the CPU's rest, in order
+    assert "00:00:00,000 --> 00:00:02,400" in text  # the rest's times moved back to where it was cut
+    assert not gpu_allowed(home)
+
+
+@pytest.mark.ffmpeg
+def test_progress_after_a_midway_failure_goes_on_from_the_graphics_chips_percent(
+        clip, tools, models, home, work, gpu_fails_midway, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_PROGRESS", "1")
+    monkeypatch.setenv("FAKE_WHISPER_GPU_PERCENT", "30")  # whisper's own percent, not the cut's share
+    seen = []
+    transcribe_file(clip, ("srt",), tools, models, home, work, on_progress=seen.append)
+    assert seen == [30, 47, 65, 82, 100]
+
+
+@pytest.mark.ffmpeg
+def test_the_rest_keeps_the_language_heard_at_the_start(clip, tools, models, home, work, log, gpu_fails_midway):
+    transcribe_file(clip, ("srt",), tools, models, home, work)
+    gpu_call, cpu_call = _calls(log)
+    assert gpu_call[gpu_call.index("-l") + 1] == "auto"
+    assert cpu_call[cpu_call.index("-l") + 1] == "ar"  # not guessed again from the middle of the file
+
+
+@pytest.mark.ffmpeg
+def test_punctuation_at_the_cut_joins_the_word_before_it(clip, tools, models, home, work, gpu_fails_midway,
+                                                         monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_CPU_JSON", str(DATA / "whisper_cpu_rest_punct.json"))
+    out = transcribe_file(clip, ("srt",), tools, models, home, work)
+    assert "واحد اثنين، ثلاثة" in out["srt"].read_text("utf-8")
+
+
+@pytest.mark.ffmpeg
+def test_stop_during_the_rest_stops_and_does_not_blame_the_graphics_chip(
+        clip, tools, models, home, work, gpu_fails_midway, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_SLEEP", "20")
+    fell_back = []
+    with pytest.raises(Stopped):
+        transcribe_file(clip, ("srt",), tools, models, home, work, on_cpu_fallback=lambda: fell_back.append(1),
+                        should_stop=lambda: bool(fell_back))  # the owner presses إيقاف during the CPU part
+    assert gpu_allowed(home)
+
+
+@pytest.mark.ffmpeg
+def test_failure_near_the_end_needs_no_cpu_run(clip, tools, models, home, work, log, gpu_fails_midway, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_HEARD", "4")  # all words heard, to 2.4 s of 3 s: too little left
+    fell_back = []
+    out = transcribe_file(clip, ("srt",), tools, models, home, work, on_cpu_fallback=lambda: fell_back.append(1))
+    assert ["-ng" in c for c in _calls(log)] == [False]
+    assert "واحد اثنين ثلاثة أربعة" in out["srt"].read_text("utf-8")
+    assert not fell_back  # no "going on with the CPU" toast when the CPU is not used
+    assert gpu_allowed(home)  # nothing proves it was the graphics chip
+
+
+@pytest.mark.ffmpeg
+def test_gpu_failure_before_any_word_redoes_the_whole_file(clip, tools, models, home, work, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_WHISPER_FAIL", "gpu")
+    wav_log = tmp_path / "wav_seconds.txt"
+    monkeypatch.setenv("FAKE_WHISPER_WAV_LOG", str(wav_log))
+    transcribe_file(clip, ("srt",), tools, models, home, work)
+    assert abs(float(wav_log.read_text().split()[-1]) - 3.0) < 0.05
 
 
 @pytest.mark.ffmpeg

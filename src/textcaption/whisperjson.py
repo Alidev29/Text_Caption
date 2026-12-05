@@ -27,9 +27,15 @@ def parse(data: bytes) -> Transcript:
     # must not lose the whole file, so broken bytes become U+FFFD.
     # strict=False: whisper.cpp does not escape control characters (e.g. a tab) inside words.
     doc = json.loads(data.decode("utf-8", errors="replace"), strict=False)
+    return parse_segments(doc.get("transcription", []), doc.get("result", {}).get("language", ""))
+
+
+def parse_segments(segments: list[dict], language: str = "") -> Transcript:
+    """Words from segments shaped like the JSON's: {"text": ..., "offsets": {"from": ms, "to": ms}}.
+    The same shape comes from whisper-cli's live output (whisper.segment_from_line)."""
     words: list[Word] = []
     closer, dropped = None, 0  # inside a tag split over several segments
-    for seg in doc.get("transcription", []):
+    for seg in segments:
         raw = seg.get("text", "")
         text = raw.strip()
         if closer:
@@ -50,4 +56,4 @@ def parse(data: bytes) -> Transcript:
             words[-1] = replace(words[-1], text=words[-1].text + text, end=end)
             continue
         words.append(Word(start, end, text))
-    return Transcript(doc.get("result", {}).get("language", ""), words)
+    return Transcript(language, words)

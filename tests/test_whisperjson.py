@@ -83,3 +83,9 @@ def test_tag_closing_with_punctuation_ends_the_tag():
 def test_one_segment_tag_with_punctuation_does_not_swallow_the_next_words():
     t = parse(_doc(" [Music].", " يلا", " نبدأ"))
     assert [w.text for w in t.words] == ["يلا", "نبدأ"]
+
+
+def test_parse_segments_reads_the_same_shape_as_the_json():
+    data = (DATA / "whisper_mixed.json").read_bytes()
+    doc = json.loads(data.decode("utf-8", errors="replace"), strict=False)
+    assert whisperjson.parse_segments(doc["transcription"]).words == parse(data).words

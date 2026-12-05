@@ -109,3 +109,27 @@ Docs:
   `<name> (q8).srt` as done.
 - For the release that keeps one model: drop the other from `MAIN_MODELS`,
   `build_portable.MODELS` and the Windows CI checks (which then expect plain names again).
+
+## 7. Carrying on after a graphics failure (the owner asked for it as a precaution)
+
+- Before: if whisper-cli failed on the graphics chip, the whole file was redone on the CPU.
+  A failure at minute 40 of an hour cost 40 minutes of work again.
+- Now: whisper-cli prints each word with its times as soon as it is heard
+  (`[00:01:02.340 --> 00:01:02.900]  word`, flushed after each one). Those words are kept.
+  The CPU then gets only the audio after the last kept word (a cut copy of the WAV, so
+  speech detection works as usual), and its times are moved back by the cut.
+- The rest keeps the language whisper detected at the start (`auto-detected language: ar` in
+  its log); left to guess again, a stretch with many English words could switch the language.
+- Progress carries on from whisper's last percent: the CPU's 0-100 % covers only the rest.
+- The rest's segments are shifted and read together with the heard ones, so punctuation at the
+  start of the rest still joins the word before it.
+- If it fails less than a second before the end, no CPU run and no "going on with the CPU"
+  toast: the heard words are used, and the failure is not remembered.
+- Trade-off: words heard on a graphics chip that was about to fail are trusted. Nothing in
+  whisper.cpp suggests they are worse, but if odd text shows up just before a failure, this is why.
+- If nothing was heard yet, the whole file goes to the CPU, as before.
+- The live words are parsed into the same shape as whisper-cli's JSON and go through the
+  same filter (tags, music). A test on the real whisper-cli (Linux and Windows CI) checks the
+  live words equal the JSON words.
+- Not covered: an Arabic word cut exactly at the failure (whisper starts every 30-second
+  window after the last full word, so this should not happen).
