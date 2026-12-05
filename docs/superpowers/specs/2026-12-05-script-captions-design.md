@@ -82,6 +82,13 @@ right-click jobs and shows progress toasts.
 
 ### Matching (the core)
 
+The owner mostly rephrases the script a little while recording ("in general I rephrase it,
+but not by much"), and wants the original script text kept, timed to their speech (owner).
+So matching works per **sentence** more than per word: each script sentence gets the time
+of the speech that corresponds to it, and the words that do match fix where it starts and
+ends. Inside a sentence, its caption lines share its time in proportion to their length.
+
+
 - Both sides are compared in a plain form: no diacritics or tatweel, hamza forms → ا,
   ة → ه, ى → ي, no punctuation, lower case. The caption keeps the script's own spelling.
 - The two word lists are lined up in order (sequence alignment). Two words count as a
@@ -90,9 +97,10 @@ right-click jobs and shows progress toasts.
   are the matched words.
 - A script word that matched takes its heard word's start and end.
 - Script words between two anchors:
-  - if the heard words between those anchors cover them (the owner said that part,
-    maybe in other words), they share that stretch of time in proportion to their length;
+  - if there is speech between those anchors (the owner said that part, maybe in other
+    words), they share that stretch of time in proportion to their length;
   - if there is no speech there (the owner skipped it), they are dropped.
+  When unsure, a caption for something said in other words beats a missing caption.
 - Speech with no script words in it gets no captions.
 - If almost nothing matches (wrong script for this video), the job fails with the toast
   `السكربت ما يطابق الكلام في المقطع`.
