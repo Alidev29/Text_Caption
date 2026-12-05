@@ -84,9 +84,10 @@ jobs:
         run: |
           $dl = New-Item -ItemType Directory -Force "dl\تنزيلات مؤقتة"
           Expand-Archive dist\TextCaption-portable.zip -DestinationPath "$dl\TextCaption"
-          Start-Process cmd.exe -ArgumentList '/c',"`"$dl\TextCaption\TextCaption.cmd`"" -Wait
+          $setup = Start-Process cmd.exe -ArgumentList '/c',"`"$dl\TextCaption\TextCaption.cmd`"" -Wait -PassThru
           $installed = Join-Path $env:LOCALAPPDATA 'Programs\TextCaption'
           $log = Join-Path $env:LOCALAPPDATA 'TextCaption\log.txt'
+          if ($setup.ExitCode -ne 0) { Get-Content $log -Encoding utf8 | Select-Object -Last 20; throw "setup failed ($($setup.ExitCode))" }
           if (-not (Test-Path "$installed\models\ggml-large-v3-turbo-q8_0.bin")) { Get-Content $log -Encoding utf8; throw "not installed" }
           $key = 'HKCU:\Software\Classes\SystemFileAssociations\.mp4\shell\TextCaption\shell\3both\command'
           $cmd = (Get-ItemProperty $key).'(default)'

@@ -92,3 +92,55 @@ def test_an_hour_long_unrelated_script_is_rejected_quickly():
     with pytest.raises(ScriptMismatch):
         align(script, heard)
     assert time.perf_counter() - t0 < 10
+
+
+def _at(text, start, step=0.4):
+    return _heard(text, step=step, start=start)
+
+
+def test_rephrased_words_are_not_shown_during_a_silence():
+    # 8 s pause before the rephrased part: its words go where the speech is, not into the pause
+    heard = _at("اليوم نتكلم", 0.0) + _at("ابغى اشرح لكم الفكرة", 10.0)
+    out = align(_script("اليوم نتكلم اريد ان اوضح لكم الفكرة"), heard)
+    rephrased = [t for w, t in out if w.text in ("اريد", "ان", "اوضح")]
+    assert rephrased and min(t.start for t in rephrased) >= 10.0
+
+
+def test_skipped_sentence_is_dropped_even_if_a_word_is_heard_there():
+    skipped = " ".join(f"جملة{i}" for i in range(12))
+    out = align(_script(f"السلام عليكم يا جماعة {skipped} اليوم نتكلم عن الروبوتات"),
+                _heard("السلام عليكم يا جماعة طيب اليوم نتكلم عن الروبوتات"))
+    assert not any(w.text.startswith("جملة") for w, _ in out)
+
+
+def test_skipped_intro_is_dropped_even_after_a_greeting():
+    intro = " ".join(f"مقدمة{i}" for i in range(12))
+    out = align(_script(f"{intro} السلام عليكم اليوم نتكلم عن الروبوتات"),
+                _heard("هلا والله السلام عليكم اليوم نتكلم عن الروبوتات"))
+    assert not any(w.text.startswith("مقدمة") for w, _ in out)
+
+
+def test_no_zero_length_caption_for_an_unheard_last_line():
+    out = align(_script("اليوم نتكلم عن الروبوتات\n\nشكرا لكم"), _heard("اليوم نتكلم عن الروبوتات"))
+    assert all(t.end > t.start for _, t in out)
+
+
+def test_a_repeated_phrase_does_not_pull_the_alignment_to_the_wrong_place():
+    # the closing phrase is also said at the very start; the longest-block-first match used to
+    # anchor there and lose every word before it
+    body = [f"كلمة{i}" for i in range(30)]
+    script = _script(" ".join(body) + " لا تنسى الاشتراك في القناة")
+    heard = _heard("لا تنسى الاشتراك في القناة " + " ".join(body) + " لا تنسى الاشتراك في القناة")
+    out = align(script, heard)
+    first = next(t for w, t in out if w.text == "كلمة0")
+    assert first.start == pytest.approx(5 * 0.4)  # the body starts after the opening phrase
+
+
+def test_match_share_counts_words_longer_than_two_letters():
+    from textcaption.align import align_report
+    report = align_report(_script("في من الروبوتات تشتغل بسرعة"), _heard("في من الروبوتات تمشي بسرعه"))
+    assert report.matched_share == pytest.approx(2 / 3)  # الروبوتات, بسرعة of 3 long words
+
+
+def test_persian_letter_forms_count_as_arabic():
+    assert plain("ی") == plain("ي") and plain("کتاب") == plain("كتاب")

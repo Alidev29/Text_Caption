@@ -19,7 +19,8 @@ class Settings:
     gpu: bool
     vad_model: Path
     prompt: str | None = None
-    greedy: bool = False  # keep 1 candidate per token instead of 5 (beam search): faster, maybe less exact
+    greedy: bool = False
+    language: str = "auto"  # "ar" when the script says the speech is Arabic  # keep 1 candidate per token instead of 5 (beam search): faster, maybe less exact
 
 
 @dataclass
@@ -36,7 +37,7 @@ class WhisperFailed(Exception):
 
 
 def command(exe: Path, s: Settings, wav: Path, out_prefix: Path, threads: int) -> list[str]:
-    cmd = [str(exe), "-m", str(s.model), "-f", str(wav), "-l", "auto", "-t", str(threads),
+    cmd = [str(exe), "-m", str(s.model), "-f", str(wav), "-l", s.language, "-t", str(threads),
            "-oj", "-of", str(out_prefix), "-pp",  # -pp: print progress every 5%
            "-ml", "1", "-sow",  # one segment per whole word, with its own start and end
            "--vad", "-vm", str(s.vad_model)]  # skip silence and music: no invented text

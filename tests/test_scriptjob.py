@@ -88,3 +88,35 @@ def test_no_script_model_is_an_incomplete_install(clip, script, tools, models, t
     (models / SCRIPT_MODELS["base"]).unlink()
     with pytest.raises(ToolMissing):
         _run(clip, script, tools, models, tmp_path)
+
+
+@pytest.mark.ffmpeg
+def test_with_two_models_a_mismatch_on_one_keeps_the_other(clip, script, tools, models, tmp_path, monkeypatch):
+    from textcaption import scriptjob
+    from textcaption.align import ScriptMismatch as SM
+    (models / SCRIPT_MODELS["small"]).write_bytes(b"model")
+    real = scriptjob.align_report
+    calls = []
+
+    def first_fails(words, heard):
+        calls.append(1)
+        if len(calls) == 1:
+            raise SM("2 of 10 script words matched", 0.1)
+        return real(words, heard)
+    monkeypatch.setattr(scriptjob, "align_report", first_fails)
+    out = _run(clip, script, tools, models, tmp_path)
+    assert sorted(p.name for p in out) == ["درس 1 (script timing).txt", "درس 1 (small).srt"]
+    timing = (clip.parent / "درس 1 (script timing).txt").read_text("utf-8")
+    assert "base  no match (10%)" in timing and "matched" in timing.splitlines()[1]
+
+
+@pytest.mark.ffmpeg
+def test_arabic_script_asks_whisper_for_arabic(clip, script, tools, models, tmp_path, monkeypatch):
+    import json
+    log = tmp_path / "calls.jsonl"
+    monkeypatch.setenv("FAKE_WHISPER_LOG", str(log))
+    script.write_text("مرحبا يا جماعة، اليوم نتكلم today عن المشروع project؟ [ملاحظة طويلة جدا بالانجليزي english note here]",
+                      encoding="utf-8")
+    _run(clip, script, tools, models, tmp_path)
+    call = json.loads(log.read_text("utf-8").splitlines()[0])
+    assert call[call.index("-l") + 1] == "ar"
