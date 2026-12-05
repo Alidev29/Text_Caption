@@ -47,6 +47,6 @@ Matching ignores hamza forms (أو/او, إلى/الى, لأن/لان) and punct
 
 ## Left to the builder
 
-- A line made only of list words (e.g. "و في") is never emptied: at least one word stays.
+- A line made only of list words (e.g. "و في" before a long silence) stays as it is: nothing moves.
 - The 6-second limit still applies after moving words (the line that receives them can
   break again).
