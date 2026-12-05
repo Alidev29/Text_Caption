@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A caption line in the `.srt` never ends with a connector word ("او", "لكن في", "مثل"…); such words move to the start of the next line.
+**Goal:** A caption line in the `.srt` never ends with a connector word ("او", "لكن في", "مثل", "and", "the"…); such words move to the start of the next line.
 
 **Architecture:** One change in `captions.split_lines`: wherever it closes a line, trailing connector words are taken off that line and start the next one. A small `is_connector(text)` helper matches the agreed list, ignoring hamza forms and punctuation stuck to the word.
 
@@ -16,6 +16,7 @@
 - Kept as they are: 6 s per line (`MAX_SECONDS`), a new line after a 0.6 s silence (`PAUSE`), the break after punctuation once the line is half full.
 - No choosing break points from short pauses (owner).
 - The list, exactly: او، و، لكن، بس، ثم، عشان، لان، اذا، لما، حتى، يعني، مثل، في، من، على، الى، عن، مع، بين، هذا، هذه، اللي. "اليوم" is not on it.
+- English, any letter case: a, an, the, and, or, but, because, if, when, than, of, to, for, with, from, at, by, about, into, which, who. Not: in, on, so, this, that.
 - Matching ignores hamza forms (أ إ آ → ا) and punctuation stuck to the word.
 
 ## Review Focus
@@ -24,7 +25,7 @@
 2. **Two or three connectors in a row at the break** ("لكن في", "او من"): all move together. Pinned in Task 1.
 3. **A line that is only connectors** (e.g. a pause right after "و في"): nothing moves; the line stays as it is. Pinned in Task 1.
 4. **The very last line ends with a connector** (speech stops on "او"): it stays; there is no next line. Pinned in Task 1.
-5. **English words between Arabic** ("mechanical engineering و electrical"): "و" mid-line is untouched; English words are never treated as connectors. Pinned in Task 1.
+5. **English words between Arabic** ("mechanical engineering و electrical"): "و" mid-line is untouched; only the listed English words count. Pinned in Task 1.
 
 ---
 
@@ -61,6 +62,16 @@ def test_hamza_and_punctuation_forms_are_connectors():
     assert is_connector("أو") and is_connector("إلى") and is_connector("لأن،") and is_connector("في")
     assert not is_connector("وممكن") and not is_connector("مثلا") and not is_connector("فيه")
     assert not is_connector("اليوم") and not is_connector("in")
+
+def test_english_connectors_any_case():
+    assert is_connector("and") and is_connector("The") and is_connector("OF,") and is_connector("because")
+    for word in ("in", "on", "so", "this", "that", "android", "theory"):
+        assert not is_connector(word)
+
+def test_english_line_never_ends_with_a_connector():
+    lines = split_lines(_words("today we are going to talk about one of the most exciting fields in technology and robotics"))
+    assert all(not is_connector(l.text.split()[-1]) for l in lines[:-1])
+    assert all(len(l.text) <= MAX_CHARS for l in lines)
 
 def test_line_of_only_connectors_is_not_emptied():
     words = [Word(0.0, 0.2, "و"), Word(0.2, 0.4, "في"), Word(2.0, 2.3, "البيت")]  # 1.6 s silence after "في"

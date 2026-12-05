@@ -28,6 +28,13 @@ Goal: a caption line never ends with such a word; it moves to the start of the n
 
 Matching ignores hamza forms (أو/او, إلى/الى, لأن/لان) and punctuation stuck to the word.
 
+English (owner, for English or mixed clips), any letter case:
+a, an, the, and, or, but, because, if, when, than, of, to, for, with, from, at, by,
+about, into, which, who
+
+Left out on purpose, because they often end a sentence: in, on ("log in", "go on"),
+so ("I think so"), this, that ("I like that").
+
 ## Approaches
 
 - **A, step back at the break (chosen by the owner):** fill the line as today; when it
