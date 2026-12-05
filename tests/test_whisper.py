@@ -133,3 +133,9 @@ def test_run_still_reads_device_and_timings_with_progress(fake_whisper, tmp_path
     monkeypatch.setenv("FAKE_WHISPER_TIMINGS", "1")
     r = run(fake_whisper, S, tmp_path / "a.wav", tmp_path)
     assert r.device == "gpu" and r.load_seconds == 1.5
+
+
+def test_language_can_be_fixed():
+    assert command(Path("w.exe"), S, Path("a.wav"), Path("o"), 8)[5:7] == ["-l", "auto"]
+    cmd = command(Path("w.exe"), replace(S, language="ar"), Path("a.wav"), Path("o"), 8)
+    assert cmd[cmd.index("-l") + 1] == "ar"

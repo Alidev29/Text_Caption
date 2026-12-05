@@ -46,3 +46,18 @@ def test_real_whisper_greedy_with_prompt(real, tmp_path):
     exe, model, vad, sample = real
     s = Settings(model, gpu=False, vad_model=vad, prompt="hello, this is a test.", greedy=True)
     assert len(run(exe, s, sample, tmp_path).transcript.words) > 5
+
+
+def test_real_script_alignment_on_speech_sample(real, tmp_path):
+    # the owner's script mode on a public sample: the known words of the JFK clip as the script
+    from textcaption.align import align
+    from textcaption.audio import wav_seconds
+    from textcaption.script import script_words
+    exe, model, vad, sample = real
+    script = script_words("And so, my fellow Americans: ask not what your country can do for you, "
+                          "ask what you can do for your country.")
+    heard = run(exe, Settings(model, gpu=False, vad_model=vad), sample, tmp_path).transcript.words
+    timed = align(script, heard)
+    starts = [t.start for _, t in timed]
+    assert starts == sorted(starts) and timed[-1][1].end <= wav_seconds(sample) + 0.5
+    assert len(timed) >= 0.8 * len(script)

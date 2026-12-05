@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+from textcaption.script import ScriptWord
 from textcaption.words import Line, Word
 
 MAX_CHARS = 42      # characters per caption line
@@ -68,8 +69,26 @@ def split_lines(words: list[Word]) -> list[Line]:
         current.append(word)
     if current:
         lines.append(_line(current))
+    return _no_overlap(lines)
+
+
+def _no_overlap(lines: list[Line]) -> list[Line]:
     # Word times can overlap slightly; a line must be gone before the next one shows.
     for i in range(len(lines) - 1):
         if lines[i].end > lines[i + 1].start:
             lines[i] = replace(lines[i], end=lines[i + 1].start)
     return lines
+
+
+def script_lines(timed: list[tuple[ScriptWord, Word]]) -> list[Line]:
+    """Lines from the timed script: the usual rules, and each script paragraph starts a new line."""
+    lines: list[Line] = []
+    paragraph: list[Word] = []
+    for i, (sw, word) in enumerate(timed):
+        if paragraph and sw.paragraph != timed[i - 1][0].paragraph:
+            lines += split_lines(paragraph)
+            paragraph = []
+        paragraph.append(word)
+    if paragraph:
+        lines += split_lines(paragraph)
+    return _no_overlap(lines)

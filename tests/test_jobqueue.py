@@ -197,3 +197,14 @@ def test_rename_retries_on_transient_permission_error(tmp_path, monkeypatch):
     monkeypatch.setattr(jobqueue, "RETRY_DELAY", 0.01)
     report = run_worker(tmp_path, lambda job: None)
     assert report.done == ["a.jpg"]
+
+
+def test_script_jobs_round_trip_and_old_job_files_still_load(tmp_path):
+    enqueue(tmp_path, [Job("v.mp4", "script", "s.txt")])
+    seen = []
+    run_worker(tmp_path, seen.append)
+    assert seen == [Job("v.mp4", "script", "s.txt")]
+    (tmp_path / "jobs" / "1-1-0.json").write_text(json.dumps({"path": "a.mp3", "output": "srt"}))
+    seen.clear()
+    run_worker(tmp_path, seen.append)
+    assert seen == [Job("a.mp3", "srt", None)]
