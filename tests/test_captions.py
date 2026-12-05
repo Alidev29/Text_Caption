@@ -163,3 +163,7 @@ def test_line_length_can_be_shorter_for_phone_videos():
     words = _words("السلام عليكم ورحمة الله وبركاته اليوم اتكلم معكم عن موضوع جديد")
     assert all(len(l.text) <= 30 for l in split_lines(words, max_chars=30))
     assert any(len(l.text) > 30 for l in split_lines(words))
+
+
+def test_connectors_with_diacritics_or_tatweel():
+    assert is_connector("فِي") and is_connector("لـكن") and is_connector("مِنْ")

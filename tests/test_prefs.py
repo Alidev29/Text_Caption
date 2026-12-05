@@ -47,3 +47,9 @@ def test_settings_saved_by_notepad_as_unicode_or_ansi(tmp_path):
     for encoding in ("utf-16", "cp1256"):
         (tmp_path / "settings.txt").write_bytes("# تعليق\nline_length = 30\nfast = نعم\n".encode(encoding))
         assert load(tmp_path) == Prefs(line_length=30, fast=True)
+
+
+def test_keys_ignore_letter_case_and_clamping_is_logged(tmp_path, caplog):
+    (tmp_path / "settings.txt").write_text("Line_Length = 5\nFAST = نعم\n", encoding="utf-8")
+    assert load(tmp_path) == Prefs(line_length=20, fast=True)
+    assert "line_length" in caplog.text and "20" in caplog.text

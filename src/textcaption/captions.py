@@ -1,5 +1,6 @@
 """Turn timed words into short caption lines that are easy to read on a phone."""
 
+import re
 from dataclasses import replace
 
 from textcaption.script import ScriptWord
@@ -20,13 +21,14 @@ CONNECTORS = frozenset({
     "of", "to", "for", "with", "from", "at", "by", "about", "into", "which", "who",
 })
 _HAMZA = str.maketrans("أإآ", "ااا")
+_MARKS = re.compile("[\u064b-\u0652\u0670\u0640]")  # diacritics and tatweel: "فِي", "لـكن"
 
 
 def is_connector(text: str) -> bool:
     """"أو", "إلى", "لأن،", "The" count; "وممكن", "مثلا", "in", "من؟" don't (whole words only)."""
     if text.endswith(tuple(SENTENCE_END)):
         return False
-    return text.strip(PUNCTUATION).translate(_HAMZA).lower() in CONNECTORS
+    return _MARKS.sub("", text.strip(PUNCTUATION)).translate(_HAMZA).lower() in CONNECTORS
 
 
 def _text(words: list[Word]) -> str:

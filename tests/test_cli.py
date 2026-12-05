@@ -344,3 +344,47 @@ def test_a_job_queued_after_stop_still_runs(app, ffmpeg, monkeypatch):
     cli.main(["--output", "srt", str(clip), str(waiting)])
     assert not waiting.with_suffix(".srt").exists()  # queued before the stop: cancelled
     assert later.with_suffix(".srt").exists()        # queued after it: done
+
+
+def test_folder_mode_skips_hidden_and_temporary_files(tmp_path):
+    for name in ("درس 1.mp4", "._درس 1.mp4", "~$درس.mp4", ".مخفي.mp3"):
+        (tmp_path / name).write_bytes(b"x")
+    jobs = cli._folder_jobs(tmp_path, "srt", tmp_path / "home")
+    assert [Path(j.path).name for j in jobs] == ["درس 1.mp4"]
+
+
+def test_folder_mode_uses_explorer_name_order(tmp_path):
+    for name in ("درس 10.mp3", "درس 2.mp3", "درس 1.mp3"):
+        (tmp_path / name).write_bytes(b"x")
+    jobs = cli._folder_jobs(tmp_path, "srt", tmp_path / "home")
+    assert [Path(j.path).name for j in jobs] == ["درس 1.mp3", "درس 2.mp3", "درس 10.mp3"]
+
+
+def test_unreadable_folder_says_so(env, monkeypatch):
+    tmp, toasts = env
+    folder = tmp / "محمي"
+    folder.mkdir()
+
+    def denied(*a, **k):
+        raise PermissionError(13, "denied")
+    monkeypatch.setattr(cli, "_folder_jobs", denied)
+    assert cli.main(["--output", "srt", str(folder)]) == 1
+    assert toasts == [("تعذّر قراءة المجلد", None)]
+
+
+@pytest.mark.ffmpeg
+def test_stop_toast_still_lists_earlier_failures(app, ffmpeg, monkeypatch):
+    tmp, toasts, clip = app
+    second = make_media(ffmpeg, clip.parent / "درس 2.mp3", "-f", "lavfi", "-i", "sine=duration=2")
+    calls = []
+
+    def fail_then_stop(*a, **kw):
+        calls.append(1)
+        if len(calls) == 1:
+            (tmp / "home" / "stop").write_text("", encoding="utf-8")
+            from textcaption.audio import NoAudio
+            raise NoAudio("x")
+        raise AssertionError("the second file must not run")
+    monkeypatch.setattr(cli, "transcribe_file", fail_then_stop)
+    cli.main(["--output", "srt", str(clip), str(second)])
+    assert toasts[-1][0] == "تم الإيقاف\nتعذّرت معالجة 1: درس 1.mp3 (لا يوجد صوت في الملف)"

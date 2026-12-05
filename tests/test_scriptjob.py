@@ -120,3 +120,12 @@ def test_arabic_script_asks_whisper_for_arabic(clip, script, tools, models, tmp_
     _run(clip, script, tools, models, tmp_path)
     call = json.loads(log.read_text("utf-8").splitlines()[0])
     assert call[call.index("-l") + 1] == "ar"
+
+
+@pytest.mark.ffmpeg
+def test_no_speech_with_a_script_says_no_speech(clip, script, tools, models, tmp_path, monkeypatch):
+    from textcaption.transcribe import NoSpeech
+    monkeypatch.setenv("FAKE_WHISPER_JSON", str(Path(__file__).parent / "data" / "whisper_empty.json"))
+    with pytest.raises(NoSpeech) as e:
+        _run(clip, script, tools, models, tmp_path)
+    assert arabic_reason(e.value) == "لا يوجد كلام في الملف"

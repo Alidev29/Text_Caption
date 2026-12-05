@@ -56,3 +56,11 @@ def test_pick_pair_rejects_wrong_selections(tmp_path):
     for bad in (["a.mp4", "b.mp4"], ["a.mp4"], ["a.txt", "b.txt"], ["a.mp4", "b.txt", "c.txt"], ["a.docx", "b.mp4"]):
         with pytest.raises(WrongSelection):
             pick_pair([tmp_path / n for n in bad])
+
+
+def test_pick_pair_works_out_full_paths_first(tmp_path, monkeypatch):
+    # Explorer may pass short 8.3 names for long paths ("VIDEO~1.WEB"): resolve them first
+    long_video, long_script = tmp_path / "فيديو طويل.webm", tmp_path / "سكربت.txt"
+    short = {str(tmp_path / "VIDEO~1.WEB"): long_video, str(tmp_path / "SCRIPT~1.TXT"): long_script}
+    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: short.get(str(self), self))
+    assert pick_pair([tmp_path / "VIDEO~1.WEB", tmp_path / "SCRIPT~1.TXT"]) == (long_video, long_script)

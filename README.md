@@ -64,7 +64,7 @@
 4. خلاص: تقدر تحذف المجلد اللي فكيته. البرنامج مثبّت في `%LOCALAPPDATA%\Programs\TextCaption`.
 
 - **التحديث:** فك ضغط النسخة الجديدة واضغط مرتين على `TextCaption.cmd`. يستبدل القديمة تلقائيًا.
-- **الإزالة:** افتح cmd في `%LOCALAPPDATA%\Programs\TextCaption` واكتب `TextCaption.cmd --uninstall`، ثم احذف المجلد.
+- **الإزالة:** افتح cmd في `%LOCALAPPDATA%\Programs\TextCaption` واكتب `TextCaption.cmd --uninstall`، ثم احذف المجلد. السجل والإعدادات في `%LOCALAPPDATA%\TextCaption`، احذفه لو تبي.
 - **سجل الأخطاء:** `%LOCALAPPDATA%\TextCaption\log.txt`
 
 ### المتطلبات والسرعة
@@ -125,7 +125,7 @@ in the script gets no captions.
    folder; the program is installed in `%LOCALAPPDATA%\Programs\TextCaption`.
 
 - **Update:** extract the new version and double-click its `TextCaption.cmd`; it replaces the old one.
-- **Uninstall:** in `%LOCALAPPDATA%\Programs\TextCaption` run `TextCaption.cmd --uninstall`, then delete the folder.
+- **Uninstall:** in `%LOCALAPPDATA%\Programs\TextCaption` run `TextCaption.cmd --uninstall`, then delete the folder. The log and settings stay in `%LOCALAPPDATA%\TextCaption`; delete it too if you like.
 - **Log:** `%LOCALAPPDATA%\TextCaption\log.txt`
 
 ### Requirements and speed

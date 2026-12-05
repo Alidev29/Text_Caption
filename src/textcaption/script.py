@@ -46,8 +46,9 @@ def script_words(text: str) -> list[ScriptWord]:
 
 def pick_pair(paths: list[Path]) -> tuple[Path, Path]:
     """(media, script) from the files sent together; WrongSelection otherwise."""
-    media = [Path(p) for p in paths if Path(p).suffix.lower() in SUPPORTED_EXTS]
-    scripts = [Path(p) for p in paths if Path(p).suffix.lower() == ".txt"]
+    paths = [Path(p).resolve() for p in paths]  # Explorer may pass short 8.3 names ("VIDEO~1.WEB")
+    media = [p for p in paths if p.suffix.lower() in SUPPORTED_EXTS]
+    scripts = [p for p in paths if p.suffix.lower() == ".txt"]
     if len(paths) != 2 or len(media) != 1 or len(scripts) != 1:
         raise WrongSelection([str(p) for p in paths])
     return media[0], scripts[0]

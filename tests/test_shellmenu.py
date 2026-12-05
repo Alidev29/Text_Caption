@@ -73,7 +73,7 @@ def test_folders_get_the_same_three_choices():
     entries = menu_entries(LAUNCHER)
     labels = [e.value for e in entries if e.key.startswith(FOLDER_BASE + "\\shell\\") and e.name == "MUIVerb"]
     assert FOLDER_BASE == r"Software\Classes\Directory\shell\TextCaption"
-    assert labels == ["كابشن (srt)", "نص للقراءة (md)", "الاثنين", "إيقاف"]
+    assert labels == ["كابشن (srt)", "نص للقراءة (md)", "الاثنين", "الإعدادات", "إيقاف"]
     assert _values(entries, FOLDER_BASE + r"\shell\1srt\command") == [
         r'"C:\P\python\pythonw.exe" "C:\P\app\run.py" --output srt "%1"'
     ]

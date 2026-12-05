@@ -4,6 +4,8 @@ import argparse
 import logging
 import os
 import shutil
+import stat
+import re
 import subprocess
 import sys
 import time
@@ -376,7 +378,12 @@ def _main(argv: list[str]) -> int:
     rejected: list[tuple[str, str]] = []
     jobs: list[Job] = []
     if len(args.paths) == 1 and Path(args.paths[0]).is_dir():  # right-clicked a folder
-        jobs = _folder_jobs(Path(args.paths[0]), args.output, app_home())
+        try:
+            jobs = _folder_jobs(Path(args.paths[0]), args.output, app_home())
+        except OSError:  # a protected or offline folder
+            log.exception("could not read folder %s", args.paths[0])
+            notify.notify(notify.TITLE, "تعذّر قراءة المجلد")
+            return 1
         if not jobs:
             notify.notify(notify.TITLE, "ما فيه ملفات جديدة في المجلد")
             return 0
@@ -394,12 +401,26 @@ def _main(argv: list[str]) -> int:
     return _run_queue(jobs, rejected)
 
 
+def _natural(path: Path) -> list:
+    """Explorer's name order: "درس 2" before "درس 10"."""
+    return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", path.name)]
+
+
+def _hidden(path: Path) -> bool:
+    """macOS "._x.mp4" on USB sticks, Office "~$x" files, and files Windows marks hidden or system."""
+    if path.name.startswith((".", "~")):
+        return True
+    attributes = getattr(path.stat(), "st_file_attributes", 0)  # Windows only
+    return bool(attributes & (stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM))
+
+
 def _folder_jobs(folder: Path, output: str, home: Path) -> list[Job]:
     """The audio/video files directly in folder, in name order, minus what is done or queued.
     Right-clicking the folder again must not make "(2)" copies."""
     waiting = queued_paths(home)
     jobs = []
-    for path in sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_EXTS):
+    media = [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED_EXTS and not _hidden(p)]
+    for path in sorted(media, key=_natural):
         if str(path.resolve()) in waiting:
             continue
         missing = [kind for kind in KINDS[output] if not path.with_suffix(f".{kind}").exists()]
@@ -431,7 +452,9 @@ def _run_queue(jobs: list[Job], rejected: list[tuple[str, str]]) -> int:
         folder = notify.done_folder(report.done[-1]) if report.done else None
         if any(reason == STOPPED for _, reason in report.failed):
             done = f" (تم {len(report.done)} ملف قبله)" if report.done else ""
-            notify.notify(notify.TITLE, f"تم الإيقاف{done}", open_folder=folder)
+            failed = [f for f in report.failed if f[1] != STOPPED]  # real failures before the stop
+            extra = "\n" + notify.summary(WorkerReport(True, [], failed))[1] if failed else ""
+            notify.notify(notify.TITLE, f"تم الإيقاف{done}{extra}", open_folder=folder)
         else:
             notify.notify(*notify.summary(report), open_folder=folder)  # a click opens the last file's folder
     return 1 if report.failed else 0
