@@ -2,7 +2,9 @@
 
 import os
 import re
+import signal
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -83,6 +85,15 @@ def exit_text(code: int) -> str:
     return f"exit code {code} (0x{code & 0xFFFFFFFF:08X})"
 
 
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Close the program and anything it started (a wrapper may have started the real one)."""
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True,
+                       creationflags=NO_WINDOW)
+    else:
+        os.killpg(proc.pid, signal.SIGKILL)  # its own process group: see start_new_session below
+
+
 def _creationflags(hidden: bool) -> int:
     return NO_WINDOW if hidden else 0
 
@@ -101,7 +112,8 @@ def run(exe: Path, s: Settings, wav: Path, work: Path, *, hidden: bool = True,
     t0 = time.perf_counter()
     proc = subprocess.Popen(command(exe, s, wav, out_prefix, default_threads()),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            creationflags=_creationflags(hidden))
+                            creationflags=_creationflags(hidden),
+                            start_new_session=sys.platform != "win32")  # lets a stop close its whole group
     lines: list[str] = []
 
     def read() -> None:  # in a thread, so the main loop can still tick while it waits
@@ -122,9 +134,9 @@ def run(exe: Path, s: Settings, wav: Path, work: Path, *, hidden: bool = True,
         except subprocess.TimeoutExpired:  # still running
             elapsed = time.perf_counter() - t0
             if should_stop and should_stop():
-                proc.kill()
+                _kill_tree(proc)
                 proc.wait()
-                reader.join()
+                reader.join(timeout=5)  # the pipe closes once every program in the tree is gone
                 raise Stopped()
             if on_tick and elapsed >= next_tick:
                 on_tick(elapsed)

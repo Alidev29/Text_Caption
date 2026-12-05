@@ -149,3 +149,20 @@ def test_stop_closes_whisper_within_about_a_second(fake_whisper, tmp_path, monke
     with pytest.raises(Stopped):
         run(fake_whisper, S, tmp_path / "a.wav", tmp_path, should_stop=lambda: time.perf_counter() - t0 > 0.5)
     assert time.perf_counter() - t0 < 5
+
+
+def test_stop_also_closes_programs_whisper_started(tmp_path, monkeypatch):
+    # like the .cmd wrapper on Windows: the program we start starts another one
+    import sys
+    import time
+    if sys.platform == "win32":
+        exe = tmp_path / "wrapper.cmd"
+        exe.write_text(f'@"{sys.executable}" -c "import time; time.sleep(20)"\n', encoding="utf-8")
+    else:
+        exe = tmp_path / "wrapper"
+        exe.write_text(f'#!/bin/sh\n"{sys.executable}" -c "import time; time.sleep(20)"\necho done\n')
+        exe.chmod(0o755)
+    t0 = time.perf_counter()
+    with pytest.raises(Stopped):
+        run(exe, S, tmp_path / "a.wav", tmp_path, should_stop=lambda: time.perf_counter() - t0 > 0.5)
+    assert time.perf_counter() - t0 < 5
