@@ -20,7 +20,7 @@ from textcaption.paths import app_home, install_dir, log_path, models_dir, packa
 from textcaption.tools import find_tools
 from textcaption.script import WrongSelection, pick_pair
 from textcaption.scriptjob import caption_from_script
-from textcaption.transcribe import arabic_reason, transcribe_file
+from textcaption.transcribe import MAIN_MODELS, arabic_reason, transcribe_file
 from textcaption.whisper import Stopped
 
 log = logging.getLogger("textcaption")
@@ -247,11 +247,15 @@ def _handle(job: Job) -> str:
     if job.output == "script":
         return _handle_script(job, src, t0)
     _progress(f"جارٍ استخراج النص: {src.name}")
+    progress = {"toasts": _progress_toasts(src.name, _progress)}
+
+    def on_model(name: str) -> None:  # comparison build: "درس.mp4 (q5): 40%"
+        progress["toasts"] = _progress_toasts(f"{src.name} ({name})", _progress)
     try:
         written = transcribe_file(
             src, KINDS[job.output], find_tools(), models_dir(), app_home(),
             app_home() / "tmp" / uuid.uuid4().hex,
-            on_progress=_progress_toasts(src.name, _progress),
+            on_progress=lambda p: progress["toasts"](p), on_model=on_model,
             on_cpu_fallback=lambda: _progress("كرت الشاشة ما اشتغل، أكمل على المعالج (أبطأ)"),
             prefs=prefs.load(app_home()),  # read for every file: a change applies to the next one
             should_stop=lambda: _stopped(job))
@@ -415,6 +419,12 @@ def _hidden(path: Path) -> bool:
     return bool(attributes & (stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM))
 
 
+def _done(path: Path, kind: str) -> bool:
+    """<stem>.srt, or a comparison build's <stem> (q8).srt."""
+    names = [f"{path.stem}.{kind}"] + [f"{path.stem} ({model}).{kind}" for model in MAIN_MODELS]
+    return any(path.with_name(name).exists() for name in names)
+
+
 def _folder_jobs(folder: Path, output: str, home: Path) -> list[Job]:
     """The audio/video files directly in folder, in name order, minus what is done or queued.
     Right-clicking the folder again must not make "(2)" copies."""
@@ -424,7 +434,7 @@ def _folder_jobs(folder: Path, output: str, home: Path) -> list[Job]:
     for path in sorted(media, key=_natural):
         if str(path.resolve()) in waiting:
             continue
-        missing = [kind for kind in KINDS[output] if not path.with_suffix(f".{kind}").exists()]
+        missing = [kind for kind in KINDS[output] if not _done(path, kind)]
         if missing:  # "both" with the .srt already there: only the .md
             jobs.append(Job(str(path.resolve()), "both" if len(missing) == 2 else missing[0]))
     return jobs

@@ -25,7 +25,7 @@ log = logging.getLogger(__name__)
 # The owner's choice from comparison round 2 (run C): turbo, beam search, this prompt.
 MODEL = "ggml-large-v3-turbo-q8_0.bin"
 # Comparison build: the 8-bit model in use and a lighter 5-bit one; each present one runs.
-MAIN_MODELS = {"q8": MODEL, "q5": "ggml-large-v3-turbo-q5_0.bin"}
+MAIN_MODELS = {"q8": "ggml-large-v3-turbo-q8_0.bin", "q5": "ggml-large-v3-turbo-q5_0.bin"}
 VAD = "ggml-silero-v5.1.2.bin"
 # Whisper copies the style of its prompt: Gulf Arabic with English words kept in Latin letters.
 PROMPT = "هذا تسجيل باللهجة الخليجية، وفيه أحيانًا كلمات إنجليزية، مثل: meeting و project و deadline."
@@ -41,9 +41,10 @@ class NoSpeech(Exception):
 
 def heard_words(tools: Tools, settings: Settings, wav: Path, work: Path, home: Path,
            on_progress: Callable[[int], None], on_cpu_fallback: Callable[[], None],
-           should_stop: Callable[[], bool] | None = None) -> RunResult:
+           should_stop: Callable[[], bool] | None = None, always_try_gpu: bool = False) -> RunResult:
+    """always_try_gpu: ignore a remembered failure (the model comparison tries each model)."""
     gpu_error = None
-    if gpustate.gpu_allowed(home):
+    if always_try_gpu or gpustate.gpu_allowed(home):
         try:
             return run(tools.whisper_cli, settings, wav, work, on_progress=on_progress, should_stop=should_stop)
         except WhisperFailed as exc:
@@ -54,6 +55,7 @@ def heard_words(tools: Tools, settings: Settings, wav: Path, work: Path, home: P
                  should_stop=should_stop)
     if gpu_error:  # only now is it clear the graphics chip was the problem
         gpustate.remember_failure(home, gpu_error)
+        result.graphics_failed = True
     return result
 
 
@@ -63,7 +65,8 @@ def timing_line(name: str, result: RunResult, audio_seconds: float) -> str:
     if result.load_seconds is not None and result.total_seconds is not None:
         busy = result.total_seconds - result.load_seconds  # model loading left out, as in the comparisons
     per_hour = busy / audio_seconds * 60 if audio_seconds > 0 else 0.0
-    return f"{name}  {result.seconds:.1f} s  {per_hour:.1f} min/hour  device={result.device}"
+    device = result.device + (" (graphics failed)" if result.graphics_failed else "")
+    return f"{name}  {result.seconds:.1f} s  {per_hour:.1f} min/hour  device={device}"
 
 
 def _texts(words, kinds: tuple[str, ...], title: str, prefs: Prefs) -> dict[str, str]:
@@ -78,27 +81,33 @@ def _texts(words, kinds: tuple[str, ...], title: str, prefs: Prefs) -> dict[str,
 def transcribe_file(src: Path, kinds: tuple[str, ...], tools: Tools, models: Path, home: Path, work: Path,
                     on_progress: Callable[[int], None] = lambda p: None,
                     on_cpu_fallback: Callable[[], None] = lambda: None, prefs: Prefs = Prefs(),
-                    should_stop: Callable[[], bool] | None = None) -> dict[str, Path]:
+                    should_stop: Callable[[], bool] | None = None,
+                    on_model: Callable[[str], None] = lambda name: None) -> dict[str, Path]:
     """kinds: ("srt",), ("md",) or ("srt", "md"). Returns the files written next to src."""
     present = {name: f for name, f in MAIN_MODELS.items() if (models / f).is_file()}
-    for name in (MODEL, VAD):
-        if not (models / name).is_file():
-            raise ToolMissing(name)
+    if not present:
+        raise ToolMissing(MODEL)
+    if not (models / VAD).is_file():
+        raise ToolMissing(VAD)
     outputs.check_writable(src.parent)  # before minutes of work, not after
     work.mkdir(parents=True, exist_ok=True)
     try:
         wav = work / "audio.wav"
         audio_seconds = to_wav(str(tools.ffmpeg), src, wav)
         results = {}
+        comparing = len(present) > 1
         for name, model in present.items():
+            if comparing:
+                on_model(name)  # the progress toasts say which model is running
             # beam search (whisper-cli's default), or greedy when the owner chose "fast"
             settings = Settings(models / model, True, models / VAD, PROMPT, greedy=prefs.fast)
             results[name] = heard_words(tools, settings, wav, work, home, on_progress, on_cpu_fallback,
-                                        should_stop)
+                                        should_stop, always_try_gpu=comparing)
         if not any(r.transcript.words for r in results.values()):
             raise NoSpeech()
         if len(results) == 1:
-            return outputs.write_outputs(src, _texts(results["q8"].transcript.words, kinds, src.stem, prefs))
+            only = next(iter(results.values()))
+            return outputs.write_outputs(src, _texts(only.transcript.words, kinds, src.stem, prefs))
         # Comparison build: "<name> (q8).srt", "<name> (q5).srt"... and "<name> (model timing).txt".
         # write_outputs names files after the path it is given, so give it the name with the suffix.
         written = {}

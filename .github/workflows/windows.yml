@@ -121,11 +121,17 @@ jobs:
           Write-Host "exit=$($p.ExitCode) seconds=$([math]::Round($t.TotalSeconds,1))"
           if ($p.ExitCode -ne 0) { throw "transcription failed" }
           if (Select-String -Path $log -Pattern 'toast failed' -Quiet) { throw "toasts broken" }
-          $srt = Join-Path $dir.FullName 'مقطع 1.srt'; $md = Join-Path $dir.FullName 'مقطع 1.md'
-          if (-not (Test-Path $srt) -or -not (Test-Path $md)) { throw "no .srt/.md" }
-          Get-Content $srt -Encoding utf8 | Select-Object -First 8
-          if (-not (Select-String -Path $srt -Pattern '-->' -SimpleMatch -Quiet)) { throw "the .srt has no captions" }
-          if ((Get-Item $md).Length -lt 20) { throw "the .md is empty" }
+          # comparison build: each turbo model writes its own files, plus a timing file
+          foreach ($model in 'q8', 'q5') {
+            $srt = Join-Path $dir.FullName "مقطع 1 ($model).srt"; $md = Join-Path $dir.FullName "مقطع 1 ($model).md"
+            if (-not (Test-Path $srt) -or -not (Test-Path $md)) { throw "no .srt/.md for $model" }
+            Get-Content $srt -Encoding utf8 | Select-Object -First 4
+            if (-not (Select-String -Path $srt -Pattern '-->' -SimpleMatch -Quiet)) { throw "the $model .srt has no captions" }
+            if ((Get-Item $md).Length -lt 20) { throw "the $model .md is empty" }
+          }
+          $timing = Get-Content (Join-Path $dir.FullName 'مقطع 1 (model timing).txt') -Raw -Encoding utf8
+          Write-Host $timing
+          if ($timing -notlike '*q8*device=*' -or $timing -notlike '*q5*device=*') { throw "timing file incomplete" }
           # CI has no graphics chip: whisper-cli must use the CPU by itself, not crash on Vulkan
           # (a crash would be hidden by the CPU redo, so check it was never needed)
           if (Test-Path (Join-Path $env:LOCALAPPDATA 'TextCaption\gpu.json')) { throw "whisper-cli failed on the graphics path" }
@@ -135,13 +141,13 @@ jobs:
         run: |
           $installed = Join-Path $env:LOCALAPPDATA 'Programs\TextCaption'
           $dir = (Resolve-Path "smoke\ملفات صوت").Path
-          $clip = Join-Path $dir 'مقطع 1.mp4'; $srt = Join-Path $dir 'مقطع 1.srt'
+          $clip = Join-Path $dir 'مقطع 1.mp4'; $srt = Join-Path $dir 'مقطع 1 (q8).srt'
           $before = (Get-FileHash $srt).Hash
           $p = Start-Process "$installed\python\pythonw.exe" -ArgumentList "`"$installed\app\run.py`"",'--output','srt',"`"$clip`"" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "second run failed" }
           if ((Get-FileHash $srt).Hash -ne $before) { throw "the first .srt was changed" }
-          if (-not (Test-Path (Join-Path $dir 'مقطع 1 (2).srt'))) { throw "no (2) copy" }
-          if (Test-Path (Join-Path $dir 'مقطع 1 (2).md')) { throw "an .md was written though only srt was asked" }
+          if (-not (Test-Path (Join-Path $dir 'مقطع 1 (q8) (2).srt'))) { throw "no (2) copy" }
+          if (Test-Path (Join-Path $dir 'مقطع 1 (q8) (2).md')) { throw "an .md was written though only srt was asked" }
 
       - name: Captions from a script, as Send to runs it (script saved by Notepad as "Unicode")
         shell: pwsh

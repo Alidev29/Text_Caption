@@ -183,3 +183,33 @@ def test_two_main_models_write_one_set_each_and_a_timing_file(clip, tools, model
 def test_one_main_model_writes_plain_names(clip, tools, models, home, work):
     out = transcribe_file(clip, ("srt",), tools, models, home, work)
     assert out["srt"].name == f"{clip.stem}.srt"
+
+
+@pytest.mark.ffmpeg
+def test_only_the_lighter_model_works_alone(clip, tools, models, home, work, log):
+    from textcaption.transcribe import MAIN_MODELS
+    (models / MAIN_MODELS["q5"]).write_bytes(b"model")
+    (models / MODEL).unlink()  # a release that keeps q5 only
+    out = transcribe_file(clip, ("srt",), tools, models, home, work)
+    assert out["srt"].name == f"{clip.stem}.srt"
+    assert [Path(c[c.index("-m") + 1]).name for c in _calls(log)] == [MAIN_MODELS["q5"]]
+
+
+@pytest.mark.ffmpeg
+def test_in_the_comparison_each_model_tries_the_graphics_chip(clip, tools, models, home, work, log, monkeypatch):
+    from textcaption.transcribe import MAIN_MODELS
+    (models / MAIN_MODELS["q5"]).write_bytes(b"model")
+    monkeypatch.setenv("FAKE_WHISPER_FAIL", "gpu")
+    transcribe_file(clip, ("srt",), tools, models, home, work)
+    assert ["-ng" in c for c in _calls(log)] == [False, True, False, True]  # q8 gpu, cpu; q5 gpu, cpu
+    timing = (clip.parent / f"{clip.stem} (model timing).txt").read_text("utf-8")
+    assert timing.count("device=cpu (graphics failed)") == 2
+
+
+@pytest.mark.ffmpeg
+def test_each_model_is_named_before_its_progress(clip, tools, models, home, work):
+    from textcaption.transcribe import MAIN_MODELS
+    (models / MAIN_MODELS["q5"]).write_bytes(b"model")
+    named = []
+    transcribe_file(clip, ("srt",), tools, models, home, work, on_model=named.append)
+    assert named == ["q8", "q5"]

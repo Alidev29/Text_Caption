@@ -103,3 +103,9 @@ Docs:
   device. This takes about twice as long: test build only.
 - The owner compares accuracy (as in round 2) and speed; the release keeps one model.
 - Captions from a script are unchanged (they use the small models).
+- In the comparison each model tries the graphics chip, whatever an earlier failure says,
+  and the timing file says `device=cpu (graphics failed)` when it had to fall back. The
+  progress toasts name the model ("درس.mp4 (q5): 40%"). The folder mode counts
+  `<name> (q8).srt` as done.
+- For the release that keeps one model: drop the other from `MAIN_MODELS`,
+  `build_portable.MODELS` and the Windows CI checks (which then expect plain names again).
