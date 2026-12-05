@@ -209,6 +209,8 @@ def _progress_toasts(name: str, show) -> Callable[[int], None]:
     last = {"shown": 0}
 
     def on_progress(percent: int) -> None:
+        if percent < last["shown"]:  # whisper-cli started again (the CPU redo after a graphics failure)
+            last["shown"] = 0
         if percent >= last["shown"] + PROGRESS_STEP or (percent == 100 and last["shown"] < 100):
             last["shown"] = percent
             show(f"{name}: {percent}%")
@@ -249,6 +251,15 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     _setup_logging()
     try:
+        return _main(argv)
+    except Exception:  # pythonw has no console: without this, the error would leave no trace
+        log.exception("unexpected error (argv=%r)", argv)
+        notify.notify(notify.TITLE, "خطأ غير متوقع، التفاصيل في log.txt")
+        return 1
+
+
+def _main(argv: list[str]) -> int:
+    try:
         args = _parse(argv)
     except ValueError as exc:
         log.error("usage error: %s (argv=%r)", exc, argv)
@@ -286,7 +297,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     for path, reason in report.failed:
         if reason == STALE_REASON:  # a job killed mid-way: remove its half-written output
-            outputs.remove_partials(Path(path))
+            try:
+                outputs.remove_partials(Path(path))
+            except OSError:  # e.g. its USB stick is not plugged in now
+                log.exception("could not clean up after %s", path)
     if not report.ran:
         report = WorkerReport(ran=bool(rejected))
     report.failed = rejected + report.failed

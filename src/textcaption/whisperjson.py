@@ -12,6 +12,7 @@ _PUNCTUATION_START = re.compile(r"^[^\w\s]", re.UNICODE)
 _MUSIC = re.compile(r"^[♪♫\s]+$")
 # With one segment per word, "[Music playing]" arrives as "[Music" + "playing]".
 _CLOSERS = {"[": "]", "(": ")"}
+_TRAILING = ".,!?;:،؟؛…"  # punctuation whisper may put after a closing bracket: "playing]."
 MAX_TAG_SEGMENTS = 5  # a stray "[" in speech must not swallow the rest of the file
 
 
@@ -33,12 +34,13 @@ def parse(data: bytes) -> Transcript:
         text = raw.strip()
         if closer:
             dropped += 1
-            if text.endswith(closer) or dropped >= MAX_TAG_SEGMENTS:
+            if text.rstrip(_TRAILING).endswith(closer) or dropped >= MAX_TAG_SEGMENTS:
                 closer = None
             continue
-        if text[:1] in _CLOSERS and not text.endswith(_CLOSERS[text[0]]):
-            closer, dropped = _CLOSERS[text[0]], 1
-            continue
+        if text[:1] in _CLOSERS:
+            if not text.rstrip(_TRAILING).endswith(_CLOSERS[text[0]]):
+                closer, dropped = _CLOSERS[text[0]], 1  # a tag that goes on in the next segments
+            continue  # "[Music]." in one segment: drop just this one
         if not text or _TAG.match(text) or _MUSIC.match(text):
             continue
         start = seg["offsets"]["from"] / 1000

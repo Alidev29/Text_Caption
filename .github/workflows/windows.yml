@@ -117,6 +117,9 @@ jobs:
           Get-Content $srt -Encoding utf8 | Select-Object -First 8
           if (-not (Select-String -Path $srt -Pattern '-->' -SimpleMatch -Quiet)) { throw "the .srt has no captions" }
           if ((Get-Item $md).Length -lt 20) { throw "the .md is empty" }
+          # CI has no graphics chip: whisper-cli must use the CPU by itself, not crash on Vulkan
+          # (a crash would be hidden by the CPU redo, so check it was never needed)
+          if (Test-Path (Join-Path $env:LOCALAPPDATA 'TextCaption\gpu.json')) { throw "whisper-cli failed on the graphics path" }
 
       - name: The same file again never overwrites (captions only)
         shell: pwsh

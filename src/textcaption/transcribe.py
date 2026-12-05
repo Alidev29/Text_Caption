@@ -36,14 +36,18 @@ class NoSpeech(Exception):
 
 def _words(tools: Tools, settings: Settings, wav: Path, work: Path, home: Path,
            on_progress: Callable[[int], None], on_cpu_fallback: Callable[[], None]) -> RunResult:
+    gpu_error = None
     if gpustate.gpu_allowed(home):
         try:
             return run(tools.whisper_cli, settings, wav, work, on_progress=on_progress)
         except WhisperFailed as exc:
             log.warning("graphics chip failed, redoing on the CPU: %s", exc)
-            gpustate.remember_failure(home, str(exc))
+            gpu_error = str(exc)
             on_cpu_fallback()
-    return run(tools.whisper_cli, replace(settings, gpu=False), wav, work, on_progress=on_progress)
+    result = run(tools.whisper_cli, replace(settings, gpu=False), wav, work, on_progress=on_progress)
+    if gpu_error:  # only now is it clear the graphics chip was the problem
+        gpustate.remember_failure(home, gpu_error)
+    return result
 
 
 def transcribe_file(src: Path, kinds: tuple[str, ...], tools: Tools, models: Path, home: Path, work: Path,

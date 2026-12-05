@@ -71,3 +71,15 @@ def test_unclosed_bracket_drops_at_most_5_segments():
     # a stray "[" in speech must not swallow the rest of a lecture
     words = [w.text for w in parse(_doc(" [oops", *[f" w{i}" for i in range(8)])).words]
     assert words == ["w4", "w5", "w6", "w7"]
+
+
+def test_tag_closing_with_punctuation_ends_the_tag():
+    t = parse(_doc(" [Music", " playing].", " يلا", " نبدأ"))
+    assert [w.text for w in t.words] == ["يلا", "نبدأ"]
+    t = parse(_doc(" (laughs", " loudly)،", " طيب"))
+    assert [w.text for w in t.words] == ["طيب"]
+
+
+def test_one_segment_tag_with_punctuation_does_not_swallow_the_next_words():
+    t = parse(_doc(" [Music].", " يلا", " نبدأ"))
+    assert [w.text for w in t.words] == ["يلا", "نبدأ"]

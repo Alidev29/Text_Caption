@@ -134,3 +134,37 @@ def test_worker_clears_what_a_killed_job_left(app):
     assert not (home / "tmp" / "deadbeef").exists()
     assert not (clip.parent / "~old.srt.partial").exists()
     assert clip.with_suffix(".srt").exists()
+
+
+def test_progress_toasts_start_again_after_a_cpu_redo():
+    shown = []
+    on_progress = cli._progress_toasts("x.mp3", lambda m: shown.append(m))
+    for p in (10, 20, 30, 40, 50, 60):  # graphics chip, then it fails
+        on_progress(p)
+    shown.clear()
+    for p in (5, 10, 15, 20, 100):  # whisper-cli started again on the CPU
+        on_progress(p)
+    assert shown == ["x.mp3: 10%", "x.mp3: 20%", "x.mp3: 100%"]
+
+
+def test_stale_job_in_a_missing_folder_does_not_lose_the_batch(env, monkeypatch):
+    tmp, toasts = env
+    home = tmp / "home"
+    (home / "processing").mkdir(parents=True)
+    gone = tmp / "usb-not-plugged-in" / "old.mp4"
+    (home / "processing" / "1-1-0.json").write_text(json.dumps({"path": str(gone), "output": "srt"}))
+    (tmp / "notes.txt").write_text("x")
+    assert cli.main([str(tmp / "notes.txt")]) == 1
+    assert any("تعذّرت معالجة" in m for m, _ in toasts)  # the summary toast still comes
+
+
+def test_unexpected_error_is_logged_and_toasted(env, monkeypatch, caplog):
+    tmp, toasts = env
+    (tmp / "a.mp3").write_bytes(b"x")
+
+    def boom(*a, **k):
+        raise RuntimeError("queue folder broken")
+    monkeypatch.setattr(cli, "enqueue", boom)
+    assert cli.main([str(tmp / "a.mp3")]) == 1
+    assert "queue folder broken" in caplog.text
+    assert any("خطأ غير متوقع" in m for m, _ in toasts)

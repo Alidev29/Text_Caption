@@ -145,3 +145,12 @@ def test_ffmpeg_disk_full_message_is_recognised():
     err = RuntimeError("audio.wav: No space left on device")
     assert arabic_reason(err) == "المساحة على القرص لا تكفي"
     assert arabic_reason(RuntimeError("There is not enough space on the disk.")) == "المساحة على القرص لا تكفي"
+
+
+@pytest.mark.ffmpeg
+def test_gpu_is_not_blamed_when_the_cpu_fails_too(clip, tools, models, home, work, monkeypatch):
+    # then the cause was not the graphics chip (memory, a broken model...): keep trying it
+    monkeypatch.setenv("FAKE_WHISPER_FAIL", "1")
+    with pytest.raises(WhisperFailed):
+        transcribe_file(clip, ("srt",), tools, models, home, work)
+    assert gpu_allowed(home)
