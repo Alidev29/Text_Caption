@@ -3,6 +3,7 @@
 import os
 import re
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,7 +37,7 @@ class WhisperFailed(Exception):
 
 def command(exe: Path, s: Settings, wav: Path, out_prefix: Path, threads: int) -> list[str]:
     cmd = [str(exe), "-m", str(s.model), "-f", str(wav), "-l", "auto", "-t", str(threads),
-           "-oj", "-of", str(out_prefix),
+           "-oj", "-of", str(out_prefix), "-pp",  # -pp: print progress every 5%
            "-ml", "1", "-sow",  # one segment per whole word, with its own start and end
            "--vad", "-vm", str(s.vad_model)]  # skip silence and music: no invented text
     if not s.gpu:
@@ -47,6 +48,12 @@ def command(exe: Path, s: Settings, wav: Path, out_prefix: Path, threads: int) -
         # Without --carry-initial-prompt the prompt only helps the first minute or so.
         cmd += ["--prompt", s.prompt, "--carry-initial-prompt"]
     return cmd
+
+
+def progress_from_line(line: str) -> int | None:
+    """35 from "whisper_print_progress_callback: progress =  35%"; None for other lines."""
+    m = re.search(r"progress =\s*(\d+)%", line)
+    return int(m.group(1)) if m else None
 
 
 def default_threads() -> int:
@@ -76,9 +83,11 @@ def _creationflags(hidden: bool) -> int:
 
 
 def run(exe: Path, s: Settings, wav: Path, work: Path, *, hidden: bool = True,
-        on_tick: Callable[[float], None] | None = None, tick_seconds: float = 30.0) -> RunResult:
+        on_tick: Callable[[float], None] | None = None, tick_seconds: float = 30.0,
+        on_progress: Callable[[int], None] | None = None) -> RunResult:
     """hidden=False shares the caller's console window, so closing it stops whisper-cli too.
-    on_tick(elapsed seconds) is called every tick_seconds while whisper-cli runs."""
+    on_tick(elapsed seconds) is called every tick_seconds while whisper-cli runs.
+    on_progress(percent) is called for each progress line whisper-cli prints."""
     out_prefix = work / "out"
     out_json = out_prefix.with_suffix(".json")
     out_json.unlink(missing_ok=True)  # never read an earlier run's result
@@ -86,15 +95,28 @@ def run(exe: Path, s: Settings, wav: Path, work: Path, *, hidden: bool = True,
     proc = subprocess.Popen(command(exe, s, wav, out_prefix, default_threads()),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             creationflags=_creationflags(hidden))
+    lines: list[str] = []
+
+    def read() -> None:  # in a thread, so the main loop can still tick while it waits
+        for raw in proc.stdout:
+            line = raw.decode("utf-8", errors="replace")
+            lines.append(line)
+            percent = progress_from_line(line)
+            if percent is not None and on_progress:
+                on_progress(percent)
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
     while True:
         try:
-            output, _ = proc.communicate(timeout=tick_seconds)
+            proc.wait(timeout=tick_seconds)
             break
-        except subprocess.TimeoutExpired:  # still running: report progress, keep waiting
+        except subprocess.TimeoutExpired:  # still running: report it, keep waiting
             if on_tick:
                 on_tick(time.perf_counter() - t0)
+    reader.join()  # the rest of the output, after whisper-cli exits
     seconds = time.perf_counter() - t0
-    log = output.decode("utf-8", errors="replace")
+    log = "".join(lines)
     if proc.returncode != 0 or not out_json.exists():
         tail = " | ".join(log.strip().splitlines()[-3:])
         raise WhisperFailed(exit_text(proc.returncode) + (f": {tail}" if tail else ""))

@@ -1,0 +1,12 @@
+# Python packages bundled in the Windows zip: exact versions and hashes, installed with
+# pip --require-hashes --no-deps, so a later build contains exactly what was tested.
+# To update: pip download them for win_amd64 / cp311 and copy the new sha256 values.
+filelock==4.3.2 --hash=sha256:02a8801bc6b2a80921bf3d7895c63084d53bae2a3c86783adce5ae2b89a1825b
+typing_extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+windows-toasts==1.4.0 --hash=sha256:8df23de55c384658525d4c4111523dcab94158dffdd129fe6a8c6bf0ab226572
+winrt-runtime==4.2.1 --hash=sha256:85ba6203ac77d553af16d2f1b49291c68455d0f82368398062773dc32dcebceb
+winrt-Windows.Data.Xml.Dom==4!10.0.28000.2957 --hash=sha256:26a516c6484744260cfb15ec44510d5bf020ee29a946f87f38ef7eac7df3673e
+winrt-Windows.Foundation==4!10.0.28000.2957 --hash=sha256:0669de7ce480806a0f9a46d005837799e37f1738911b54c4bc04788b37974e69
+winrt-Windows.Foundation.Collections==4!10.0.28000.2957 --hash=sha256:0401c1b6ed512d1fdad8ba1571698e9000ebee6a69781db9a01994ffcc54a503
+winrt-Windows.Storage.Streams==4!10.0.28000.2957 --hash=sha256:e113832320f2e7f8b09cedfb400cb7eaf0ac769ad1f2038ddbe88801497916c4
+winrt-Windows.UI.Notifications==4!10.0.28000.2957 --hash=sha256:2d4e78018df29bb107d0490926ae0a7254be68b6b9c1bd81547d0df569682ea7

@@ -1,11 +1,19 @@
-"""Assemble the comparison package for Windows and zip it.
+"""Assemble the portable Windows package and zip it (nothing downloaded is run).
 
-    python scripts/build_compare.py --out dist --whisper-bin DIR --whisper-src DIR
+    python scripts/build_portable.py --out dist --whisper-bin DIR --whisper-src DIR [--no-zip]
 
 --whisper-bin: whisper-cli.exe and its DLLs (built with Vulkan as a loadable backend)
 --whisper-src: the whisper.cpp source checkout (for its licence)
 
-Round 2 ships turbo only: round 1 ruled out the Gulf/Saudi model (slower, more errors).
+Result: dist/TextCaption/ and dist/TextCaption-portable.zip containing
+    python/           Windows CPython 3.11 (official NuGet package) + Visual C++ runtime DLLs
+    app/              textcaption + its Windows wheels, and run.py (the entry point)
+    bin/              whisper-cli.exe, ffmpeg.exe and their DLLs
+    models/           the speech model (turbo, 8-bit) and the voice-detection model
+    licenses/         licences of everything bundled
+    TextCaption.cmd   double-click to install (the app is then used from the right-click menu)
+    README-ar.txt, LICENSE.txt
+Downloads are cached in dist/cache and checked against their SHA-256 values.
 """
 
 import argparse
@@ -35,38 +43,47 @@ source code of this exact version: https://github.com/FFmpeg/FFmpeg/tree/8dca158
 build scripts used: https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/autobuild-2026-10-31-12-59
 binaries: {url}
 """
+WINDOWS_REQUIREMENTS = ROOT / "packaging" / "requirements-windows.txt"
 VC_RUNTIME_REQUIREMENT = ROOT / "packaging" / "requirements-vc-runtime.txt"
+# The owner's choice from comparison round 2: file name in models/ → key in fetch.FILES.
+MODELS = {"ggml-large-v3-turbo-q8_0.bin": "turbo", "ggml-silero-v5.1.2.bin": "vad"}
 VC_RUNTIME = ["msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "concrt140.dll"]
 STDLIB_TRIM = ["test", "idlelib", "tkinter", "turtledemo", "ensurepip", "lib2to3", "pydoc_data"]
 
 # The ._pth file makes this Python ignore any other Python on the PC and sets sys.path.
 PTH_FILE = "python311.zip\r\n.\r\nLib\r\nDLLs\r\n..\\app\r\n"
 
-RUN_COMPARE_PY = '''"""Entry point: python\\\\python.exe app\\\\run_compare.py <clip>."""
+RUN_PY = '''"""Entry point of the portable package: pythonw.exe app\\\\run.py [args]."""
 import sys
 from pathlib import Path
 
-sys.stdout.reconfigure(errors="replace")  # never crash on printing a file name
+from textcaption import paths
 
-from textcaption.compare import main  # noqa: E402
+paths.PORTABLE_SCRIPT = Path(__file__).resolve()
 
-sys.exit(main(sys.argv[1:], Path(__file__).resolve().parents[1]))
+from textcaption.cli import main  # noqa: E402
+
+sys.exit(main())
 '''
 
+# Double-click: install, in a visible window. The app itself is used from the right-click
+# menu only (the owner's choice), so files dropped on this .cmd are not passed on.
 # The first check catches running it from inside the zip (Windows shows zip contents
 # without extracting the other files).
-COMPARE_CMD = (
+LAUNCHER_CMD = (
     "@echo off\r\n"
-    'if not exist "%~dp0python\\python.exe" (\r\n'
-    "  echo Please extract the zip first, then drag your clip onto Compare.cmd in the extracted folder.\r\n"
+    'if not exist "%~dp0python\\pythonw.exe" (\r\n'
+    "  echo Please extract the zip first, then double-click TextCaption.cmd in the extracted folder.\r\n"
     "  pause\r\n"
     "  exit /b 1\r\n"
     ")\r\n"
-    "title Text Caption comparison\r\n"
-    '"%~dp0python\\python.exe" -I "%~dp0app\\run_compare.py" %*\r\n'
-    "set RESULT=%ERRORLEVEL%\r\n"
+    'if /i "%~1"=="--uninstall" (\r\n'
+    '  "%~dp0python\\pythonw.exe" "%~dp0app\\run.py" --uninstall\r\n'
+    "  exit /b\r\n"
+    ")\r\n"
+    "title Text Caption setup\r\n"
+    '"%~dp0python\\python.exe" "%~dp0app\\run.py" --setup\r\n'
     "if not defined TEXTCAPTION_NO_PAUSE pause\r\n"
-    "exit /b %RESULT%\r\n"
 )
 
 
@@ -110,6 +127,8 @@ def vc_runtime(cache: Path) -> list[Path]:
 
 def extract_ffmpeg(zip_path: Path, bin_dir: Path, licenses: Path) -> None:
     """ffmpeg.exe and its DLLs (not ffprobe, ffplay, docs)."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    licenses.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zip_path) as z:
         for info in z.infolist():
             parts = Path(info.filename).parts
@@ -124,19 +143,30 @@ def extract_ffmpeg(zip_path: Path, bin_dir: Path, licenses: Path) -> None:
     (licenses / "ffmpeg-source.txt").write_text(FFMPEG_SOURCE.format(url=FFMPEG[0]), encoding="utf-8")
 
 
+def install_app(app: Path) -> None:
+    """The textcaption package, its Windows wheels (exact versions and hashes) and run.py."""
+    print("downloading Windows wheels ...", flush=True)
+    subprocess.run(
+        [sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--target", str(app),
+         "--platform", "win_amd64", "--python-version", "3.11", "--implementation", "cp", "--only-binary=:all:",
+         "--no-deps", "--require-hashes", "-r", str(WINDOWS_REQUIREMENTS)],
+        check=True,
+    )
+    shutil.copytree(ROOT / "src" / "textcaption", app / "textcaption", ignore=shutil.ignore_patterns("__pycache__"))
+    (app / "run.py").write_text(RUN_PY, encoding="utf-8")
+
+
 def build(out: Path, whisper_bin: Path, whisper_src: Path) -> Path:
     cache = out / "cache"
     cache.mkdir(parents=True, exist_ok=True)
-    pkg = out / "TextCaption-compare"
+    pkg = out / "TextCaption"
     shutil.rmtree(pkg, ignore_errors=True)
     bin_dir, models, licenses, app = pkg / "bin", pkg / "models", pkg / "licenses", pkg / "app"
     for d in (bin_dir, models, licenses, app):
         d.mkdir(parents=True)
 
     fetch_python(pkg / "python", cache, licenses)
-    shutil.copytree(ROOT / "src" / "textcaption", app / "textcaption",
-                    ignore=shutil.ignore_patterns("__pycache__"))
-    (app / "run_compare.py").write_text(RUN_COMPARE_PY, encoding="utf-8")
+    install_app(app)
 
     for f in whisper_bin.iterdir():
         if f.suffix.lower() in (".exe", ".dll") and (f.suffix.lower() == ".dll" or f.name == "whisper-cli.exe"):
@@ -151,14 +181,15 @@ def build(out: Path, whisper_bin: Path, whisper_src: Path) -> Path:
     shutil.copy2(whisper_src / "LICENSE", licenses / "whisper.cpp-LICENSE.txt")
     extract_ffmpeg(fetch_pinned(*FFMPEG, cache), bin_dir, licenses)
 
-    shutil.copy2(fetch_pinned(*FILES["turbo"], cache), models / "ggml-large-v3-turbo-q8_0.bin")
-    shutil.copy2(fetch_pinned(*FILES["vad"], cache), models / "ggml-silero-v5.1.2.bin")
+    for name, key in MODELS.items():
+        shutil.copy2(fetch_pinned(*FILES[key], cache), models / name)
     (licenses / "models.txt").write_text(
         "Whisper large-v3-turbo (OpenAI), MIT licence, whisper.cpp ggml conversion, 8-bit: "
         f"{FILES['turbo'][0]}\nSilero VAD v5.1.2, MIT licence: {FILES['vad'][0]}\n", encoding="utf-8")
 
-    (pkg / "Compare.cmd").write_bytes(COMPARE_CMD.encode("ascii"))
-    shutil.copy2(ROOT / "packaging" / "README-compare.txt", pkg / "README.txt")
+    (pkg / "TextCaption.cmd").write_bytes(LAUNCHER_CMD.encode("ascii"))
+    shutil.copy2(ROOT / "packaging" / "README-ar.txt", pkg / "README-ar.txt")
+    shutil.copy2(ROOT / "LICENSE", pkg / "LICENSE.txt")
 
     from check_dlls import missing_imports
     missing = missing_imports(pkg)
@@ -168,11 +199,12 @@ def build(out: Path, whisper_bin: Path, whisper_src: Path) -> Path:
 
 
 def make_zip(pkg: Path, zip_path: Path) -> None:
+    """Files at the zip's root, as AudioClean (Extract All makes the TextCaption folder)."""
     part = zip_path.with_suffix(".part")
     with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for f in sorted(pkg.rglob("*")):
             if f.is_file():
-                z.write(f, f"{pkg.name}/{f.relative_to(pkg).as_posix()}")
+                z.write(f, f.relative_to(pkg).as_posix())
     part.replace(zip_path)
     print(f"{zip_path.name}: {zip_path.stat().st_size / 2**20:.0f} MiB")
 
@@ -182,9 +214,11 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--whisper-bin", type=Path, required=True)
     ap.add_argument("--whisper-src", type=Path, required=True)
+    ap.add_argument("--no-zip", action="store_true")
     args = ap.parse_args()
     pkg = build(args.out, args.whisper_bin, args.whisper_src)
-    make_zip(pkg, args.out / "TextCaption-compare.zip")
+    if not args.no_zip:
+        make_zip(pkg, args.out / "TextCaption-portable.zip")
     return 0
 
 

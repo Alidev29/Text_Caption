@@ -1,0 +1,170 @@
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from conftest import make_media
+from textcaption import cli, notify
+from textcaption.transcribe import MODEL, VAD
+
+DATA = Path(__file__).parent / "data"
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEXTCAPTION_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(cli.paths, "PORTABLE_SCRIPT", None)
+    toasts = []
+    monkeypatch.setattr(notify, "notify", lambda title, message, tag=None: toasts.append((message, tag)))
+    return tmp_path, toasts
+
+
+@pytest.fixture
+def app(env, ffmpeg, fake_whisper, monkeypatch):
+    """Fake whisper-cli, real ffmpeg (from PATH: running from source), dummy model files."""
+    tmp, toasts = env
+    models = tmp / "models"
+    models.mkdir()
+    for name in (MODEL, VAD):
+        (models / name).write_bytes(b"model")
+    monkeypatch.setenv("TEXTCAPTION_MODELS", str(models))
+    monkeypatch.setenv("TEXTCAPTION_BIN", str(tmp / "no-bin"))
+    monkeypatch.setenv("TEXTCAPTION_WHISPER_CLI", str(fake_whisper))
+    folder = tmp / "دروس"
+    folder.mkdir()
+    clip = make_media(ffmpeg, folder / "درس 1.mp3", "-f", "lavfi", "-i", "sine=duration=2")
+    return tmp, toasts, clip
+
+
+def test_cli_rejects_unsupported(env):
+    tmp, toasts = env
+    (tmp / "notes.txt").write_text("x")
+    assert cli.main([str(tmp / "notes.txt")]) == 1
+    assert any("notes.txt" in m and "نوع غير مدعوم" in m for m, _ in toasts)
+
+
+def test_missing_file_is_reported(env):
+    tmp, toasts = env
+    assert cli.main([str(tmp / "nothing.mp3")]) == 1
+    assert any("تعذّرت معالجة 1" in m for m, _ in toasts)
+
+
+def test_no_arguments_is_usage_error(env):
+    assert cli.main([]) == 2
+
+
+def test_unknown_output_is_usage_error(env):
+    tmp, _ = env
+    assert cli.main(["--output", "pdf", str(tmp / "a.mp3")]) == 2
+
+
+@pytest.mark.ffmpeg
+def test_cli_writes_both_files_and_summary(app):
+    tmp, toasts, clip = app
+    assert cli.main(["--output", "both", str(clip)]) == 0
+    assert clip.with_suffix(".srt").exists() and clip.with_suffix(".md").exists()
+    assert toasts[0] == ("جارٍ استخراج النص: درس 1.mp3", "progress")
+    assert toasts[-1] == ("تم: درس 1.srt و .md", None)
+    assert not list((tmp / "home" / "tmp").glob("*"))  # temp files removed
+
+
+@pytest.mark.ffmpeg
+def test_cli_output_srt_writes_only_srt(app):
+    tmp, toasts, clip = app
+    assert cli.main(["--output", "srt", str(clip)]) == 0
+    assert clip.with_suffix(".srt").exists() and not clip.with_suffix(".md").exists()
+    assert toasts[-1] == ("تم: درس 1.srt", None)
+
+
+@pytest.mark.ffmpeg
+def test_cli_output_md_writes_only_md(app):
+    tmp, toasts, clip = app
+    assert cli.main(["--output", "md", str(clip)]) == 0
+    assert clip.with_suffix(".md").exists() and not clip.with_suffix(".srt").exists()
+    assert toasts[-1] == ("تم: درس 1.md", None)
+
+
+@pytest.mark.ffmpeg
+def test_progress_toasts_share_a_tag(app, monkeypatch):
+    tmp, toasts, clip = app
+    monkeypatch.setenv("FAKE_WHISPER_PROGRESS", "1")
+    assert cli.main([str(clip)]) == 0
+    progress = [t for t in toasts if t[0].endswith("%")]
+    assert progress == [(f"درس 1.mp3: {p}%", "progress") for p in (25, 50, 75, 100)]
+
+
+def test_progress_toasts_skip_steps_under_10_percent():
+    shown = []
+    on_progress = cli._progress_toasts("x.mp3", lambda m: shown.append(m))
+    for p in (5, 10, 15, 20, 35, 40, 100):
+        on_progress(p)
+    assert shown == ["x.mp3: 10%", "x.mp3: 20%", "x.mp3: 35%", "x.mp3: 100%"]
+
+
+@pytest.mark.ffmpeg
+def test_cpu_fallback_toast(app, monkeypatch):
+    tmp, toasts, clip = app
+    monkeypatch.setenv("FAKE_WHISPER_FAIL", "gpu")
+    assert cli.main([str(clip)]) == 0
+    assert ("كرت الشاشة ما اشتغل، أكمل على المعالج (أبطأ)", "progress") in toasts
+
+
+@pytest.mark.ffmpeg
+def test_failure_reason_is_arabic(app, monkeypatch):
+    tmp, toasts, clip = app
+    monkeypatch.setenv("FAKE_WHISPER_JSON", str(DATA / "whisper_empty.json"))
+    assert cli.main([str(clip)]) == 1
+    assert ("تعذّرت معالجة 1: درس 1.mp3 (لا يوجد كلام في الملف)", None) in toasts
+
+
+@pytest.mark.ffmpeg
+def test_worker_clears_what_a_killed_job_left(app):
+    """A job killed mid-way (update, logoff, power loss) leaves temp files and partial outputs."""
+    tmp, toasts, clip = app
+    home = tmp / "home"
+    (home / "tmp" / "deadbeef").mkdir(parents=True)
+    (home / "tmp" / "deadbeef" / "audio.wav").write_bytes(b"x" * 1000)
+    killed = clip.parent / "old.mp4"
+    killed.write_bytes(b"v")
+    (clip.parent / "~old.srt.partial").write_text("half")
+    (home / "processing").mkdir()
+    (home / "processing" / "1-1-0.json").write_text(json.dumps({"path": str(killed), "output": "srt"}))
+    cli.main([str(clip)])
+    assert not (home / "tmp" / "deadbeef").exists()
+    assert not (clip.parent / "~old.srt.partial").exists()
+    assert clip.with_suffix(".srt").exists()
+
+
+def test_progress_toasts_start_again_after_a_cpu_redo():
+    shown = []
+    on_progress = cli._progress_toasts("x.mp3", lambda m: shown.append(m))
+    for p in (10, 20, 30, 40, 50, 60):  # graphics chip, then it fails
+        on_progress(p)
+    shown.clear()
+    for p in (5, 10, 15, 20, 100):  # whisper-cli started again on the CPU
+        on_progress(p)
+    assert shown == ["x.mp3: 10%", "x.mp3: 20%", "x.mp3: 100%"]
+
+
+def test_stale_job_in_a_missing_folder_does_not_lose_the_batch(env, monkeypatch):
+    tmp, toasts = env
+    home = tmp / "home"
+    (home / "processing").mkdir(parents=True)
+    gone = tmp / "usb-not-plugged-in" / "old.mp4"
+    (home / "processing" / "1-1-0.json").write_text(json.dumps({"path": str(gone), "output": "srt"}))
+    (tmp / "notes.txt").write_text("x")
+    assert cli.main([str(tmp / "notes.txt")]) == 1
+    assert any("تعذّرت معالجة" in m for m, _ in toasts)  # the summary toast still comes
+
+
+def test_unexpected_error_is_logged_and_toasted(env, monkeypatch, caplog):
+    tmp, toasts = env
+    (tmp / "a.mp3").write_bytes(b"x")
+
+    def boom(*a, **k):
+        raise RuntimeError("queue folder broken")
+    monkeypatch.setattr(cli, "enqueue", boom)
+    assert cli.main([str(tmp / "a.mp3")]) == 1
+    assert "queue folder broken" in caplog.text
+    assert any("خطأ غير متوقع" in m for m, _ in toasts)

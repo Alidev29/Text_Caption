@@ -6,6 +6,7 @@ Env: FAKE_WHISPER_JSON  file copied to <-of>.json
      FAKE_WHISPER_SLEEP seconds to wait before finishing
      FAKE_WHISPER_TIMINGS "1": print whisper_print_timings lines
      FAKE_WHISPER_BAD_JSON "1": exit 0 but write a truncated JSON file
+     FAKE_WHISPER_PROGRESS "1": print progress lines (25, 50, 75, 100 %)
 """
 import json
 import os
@@ -26,6 +27,9 @@ if fail == "1" or (fail == "gpu" and gpu):
     sys.exit(1)
 print("whisper_backend_init_gpu: using Vulkan0 backend" if gpu else "whisper_backend_init: no GPU", file=sys.stderr)
 time.sleep(float(os.environ.get("FAKE_WHISPER_SLEEP", "0")))
+if os.environ.get("FAKE_WHISPER_PROGRESS") == "1":
+    for p in (25, 50, 75, 100):
+        print(f"whisper_print_progress_callback: progress = {p:3d}%", file=sys.stderr, flush=True)
 if os.environ.get("FAKE_WHISPER_TIMINGS") == "1":
     print("whisper_print_timings:     load time =  1500.00 ms", file=sys.stderr)
     print("whisper_print_timings:    total time = 31500.00 ms", file=sys.stderr)

@@ -23,8 +23,10 @@ def real():
 
 def test_real_whisper_on_speech_sample(real, tmp_path):
     exe, model, vad, sample = real
-    r = run(exe, Settings(model, gpu=False, vad_model=vad), sample, tmp_path)
+    progress = []
+    r = run(exe, Settings(model, gpu=False, vad_model=vad), sample, tmp_path, on_progress=progress.append)
     words = r.transcript.words
+    assert all(0 <= p <= 100 for p in progress) and progress == sorted(progress)
     print(f"{len(words)} words, {r.seconds:.1f}s, language={r.transcript.language}")
     assert len(words) > 5
     starts = [w.start for w in words]

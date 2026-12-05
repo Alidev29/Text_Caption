@@ -1,6 +1,8 @@
+import json
 from pathlib import Path
 
 from textcaption import whisperjson
+from textcaption.whisperjson import parse
 
 DATA = Path(__file__).parent / "data"
 
@@ -42,3 +44,42 @@ def test_bracketed_tags_are_dropped():
 def test_raw_control_character_in_a_word_is_accepted():
     data = b'{"transcription": [{"offsets": {"from": 0, "to": 10}, "text": " a\tb"}]}'
     assert whisperjson.parse(data).words[0].text == "a\tb"
+
+
+def _doc(*texts: str) -> bytes:
+    """whisper-cli JSON with one 0.5 s segment per text."""
+    segs = [{"text": t, "offsets": {"from": i * 500, "to": i * 500 + 500}} for i, t in enumerate(texts)]
+    return json.dumps({"result": {"language": "ar"}, "transcription": segs}, ensure_ascii=False).encode()
+
+
+def test_tag_split_over_several_word_segments_is_dropped():
+    t = parse(_doc(" مرحبا", " [Music", " playing]", " meeting"))
+    assert [w.text for w in t.words] == ["مرحبا", "meeting"]
+
+
+def test_round_bracket_tag_over_segments_is_dropped():
+    t = parse(_doc(" (audience", " applause)", " شكرا"))
+    assert [w.text for w in t.words] == ["شكرا"]
+
+
+def test_music_notes_are_dropped():
+    t = parse(_doc(" ♪", " ♪♪", " ♫ ", " يلا"))
+    assert [w.text for w in t.words] == ["يلا"]
+
+
+def test_unclosed_bracket_drops_at_most_5_segments():
+    # a stray "[" in speech must not swallow the rest of a lecture
+    words = [w.text for w in parse(_doc(" [oops", *[f" w{i}" for i in range(8)])).words]
+    assert words == ["w4", "w5", "w6", "w7"]
+
+
+def test_tag_closing_with_punctuation_ends_the_tag():
+    t = parse(_doc(" [Music", " playing].", " يلا", " نبدأ"))
+    assert [w.text for w in t.words] == ["يلا", "نبدأ"]
+    t = parse(_doc(" (laughs", " loudly)،", " طيب"))
+    assert [w.text for w in t.words] == ["طيب"]
+
+
+def test_one_segment_tag_with_punctuation_does_not_swallow_the_next_words():
+    t = parse(_doc(" [Music].", " يلا", " نبدأ"))
+    assert [w.text for w in t.words] == ["يلا", "نبدأ"]

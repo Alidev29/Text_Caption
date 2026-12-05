@@ -1,0 +1,175 @@
+name: windows
+
+# Every push: build whisper-cli and the portable zip on Windows, then do exactly what the
+# owner does with it (install, right-click run, update, uninstall). CI has no graphics chip,
+# so whisper-cli runs on the CPU here; the graphics path is checked on the owner's laptop.
+on:
+  push:
+  workflow_dispatch:
+  release:
+    types: [published]  # a published (pre-)release gets the zip attached
+
+env:
+  WHISPER_TAG: v1.9.6
+  WHISPER_COMMIT: 96ec4d9823e9d0211944172da35f9f29134af990
+
+jobs:
+  portable:
+    runs-on: windows-latest
+    permissions:
+      contents: write  # to attach the zip to a release
+    timeout-minutes: 120
+    env:
+      PYTHONIOENCODING: utf-8  # the CI console can't print Arabic file names otherwise
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Vulkan SDK (for building only; users get the Vulkan runtime from their graphics driver)
+        uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: 1.4.309.0
+          cache: true
+
+      - name: Build whisper-cli with Vulkan as a loadable backend
+        shell: bash
+        run: |
+          # SPIRV-Headers (header-only, needed to build the Vulkan backend), same SDK release.
+          git clone -q --depth 1 --branch vulkan-sdk-1.4.309.0 https://github.com/KhronosGroup/SPIRV-Headers spirv
+          test "$(git -C spirv rev-parse HEAD)" = 09913f088a1197aba4aefd300a876b2ebbaa3391
+          cmake -S spirv -B spirv/build -DSPIRV_HEADERS_ENABLE_TESTS=OFF && cmake --install spirv/build --prefix "$PWD/spirv-install"
+          git clone -q --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp wcpp
+          test "$(git -C wcpp rev-parse HEAD)" = "$WHISPER_COMMIT"
+          cmake -S wcpp -B wcpp/build -DGGML_NATIVE=OFF -DWHISPER_BUILD_TESTS=OFF \
+            -DCMAKE_PREFIX_PATH="$PWD/spirv-install" \
+            -DGGML_VULKAN=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DBUILD_SHARED_LIBS=ON \
+            -DGGML_OPENMP=OFF  # ggml's own thread pool: no vcomp140.dll to ship
+          cmake --build wcpp/build --config Release -j 4 --target whisper-cli
+          ls wcpp/build/bin/Release
+
+      - name: Make whisper-cli read its command line as UTF-8 (Arabic names and prompt)
+        shell: pwsh
+        run: |
+          $mt = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter mt.exe |
+                Where-Object { $_.FullName -like '*\x64\*' } | Select-Object -Last 1
+          & $mt.FullName -nologo -manifest packaging\utf8.manifest "-outputresource:wcpp\build\bin\Release\whisper-cli.exe;#1"
+          if ($LASTEXITCODE -ne 0) { throw "mt.exe failed" }
+
+      - name: Build the zip
+        run: |
+          python -m pip install -e ".[test]"
+          python scripts/build_portable.py --out dist --whisper-bin wcpp\build\bin\Release --whisper-src wcpp
+          Get-ChildItem dist -Filter *.zip | ForEach-Object { "{0}  {1:N0} MiB" -f $_.Name, ($_.Length / 1MB) }
+
+      - name: Tests with the bundled Windows tools (incl. real whisper-cli and the registry)
+        shell: pwsh
+        env:
+          TEXTCAPTION_REGISTRY_TEST: "1"
+        run: |
+          $bin = (Resolve-Path dist\TextCaption\bin).Path
+          $env:PATH = "$bin;$env:PATH"
+          $env:TEXTCAPTION_WHISPER_CLI = "$bin\whisper-cli.exe"
+          $env:TEXTCAPTION_MODEL = python scripts/fetch.py tiny cache
+          $env:TEXTCAPTION_VAD = python scripts/fetch.py vad cache
+          $env:TEXTCAPTION_SAMPLE = python scripts/fetch.py sample cache
+          python -m pytest -q -o addopts="" -rP
+
+      - name: Do what the owner does (unzip into a folder with Arabic and spaces, double-click)
+        shell: pwsh
+        env:
+          TEXTCAPTION_NO_PAUSE: "1"  # TextCaption.cmd would otherwise wait for a key at the end
+        run: |
+          $dl = New-Item -ItemType Directory -Force "dl\تنزيلات مؤقتة"
+          Expand-Archive dist\TextCaption-portable.zip -DestinationPath "$dl\TextCaption"
+          Start-Process cmd.exe -ArgumentList '/c',"`"$dl\TextCaption\TextCaption.cmd`"" -Wait
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\TextCaption'
+          $log = Join-Path $env:LOCALAPPDATA 'TextCaption\log.txt'
+          if (-not (Test-Path "$installed\models\ggml-large-v3-turbo-q8_0.bin")) { Get-Content $log -Encoding utf8; throw "not installed" }
+          $key = 'HKCU:\Software\Classes\SystemFileAssociations\.mp4\shell\TextCaption\shell\3both\command'
+          $cmd = (Get-ItemProperty $key).'(default)'
+          Write-Host "menu command: $cmd"
+          if ($cmd -notlike "*$installed\python\pythonw.exe*--output both*") { throw "menu points to the wrong place" }
+
+      - name: Right-click a video with the installed copy (as the menu does)
+        shell: pwsh
+        run: |
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\TextCaption'
+          $ff = "$installed\bin\ffmpeg.exe"
+          $pyw = "$installed\python\pythonw.exe"; $run = "$installed\app\run.py"
+          $log = Join-Path $env:LOCALAPPDATA 'TextCaption\log.txt'
+          $dir = New-Item -ItemType Directory -Force "smoke\ملفات صوت"
+          $clip = Join-Path $dir.FullName 'مقطع 1.mp4'
+          $sample = python scripts/fetch.py sample cache
+          & $ff -nostdin -v error -y -f lavfi -i "color=c=black:s=320x240:d=11" -i $sample -shortest -c:v mpeg4 -c:a aac $clip
+          # leftovers of another Python must not break ours (python311._pth isolates it)
+          $env:PYTHONHOME = 'C:\no-such-python'; $env:PYTHONPATH = 'C:\no-such-path'
+          $t = Measure-Command { $p = Start-Process $pyw -ArgumentList "`"$run`"",'--output','both',"`"$clip`"" -Wait -PassThru }
+          Remove-Item Env:PYTHONHOME, Env:PYTHONPATH
+          Get-Content $log -Encoding utf8 | Select-Object -Last 8
+          Write-Host "exit=$($p.ExitCode) seconds=$([math]::Round($t.TotalSeconds,1))"
+          if ($p.ExitCode -ne 0) { throw "transcription failed" }
+          if (Select-String -Path $log -Pattern 'toast failed' -Quiet) { throw "toasts broken" }
+          $srt = Join-Path $dir.FullName 'مقطع 1.srt'; $md = Join-Path $dir.FullName 'مقطع 1.md'
+          if (-not (Test-Path $srt) -or -not (Test-Path $md)) { throw "no .srt/.md" }
+          Get-Content $srt -Encoding utf8 | Select-Object -First 8
+          if (-not (Select-String -Path $srt -Pattern '-->' -SimpleMatch -Quiet)) { throw "the .srt has no captions" }
+          if ((Get-Item $md).Length -lt 20) { throw "the .md is empty" }
+          # CI has no graphics chip: whisper-cli must use the CPU by itself, not crash on Vulkan
+          # (a crash would be hidden by the CPU redo, so check it was never needed)
+          if (Test-Path (Join-Path $env:LOCALAPPDATA 'TextCaption\gpu.json')) { throw "whisper-cli failed on the graphics path" }
+
+      - name: The same file again never overwrites (captions only)
+        shell: pwsh
+        run: |
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\TextCaption'
+          $dir = (Resolve-Path "smoke\ملفات صوت").Path
+          $clip = Join-Path $dir 'مقطع 1.mp4'; $srt = Join-Path $dir 'مقطع 1.srt'
+          $before = (Get-FileHash $srt).Hash
+          $p = Start-Process "$installed\python\pythonw.exe" -ArgumentList "`"$installed\app\run.py`"",'--output','srt',"`"$clip`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "second run failed" }
+          if ((Get-FileHash $srt).Hash -ne $before) { throw "the first .srt was changed" }
+          if (-not (Test-Path (Join-Path $dir 'مقطع 1 (2).srt'))) { throw "no (2) copy" }
+          if (Test-Path (Join-Path $dir 'مقطع 1 (2).md')) { throw "an .md was written though only srt was asked" }
+
+      - name: Update over the installed version while it is running (no manual delete)
+        shell: pwsh
+        env:
+          TEXTCAPTION_NO_PAUSE: "1"
+        run: |
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\TextCaption'
+          $log = Join-Path $env:LOCALAPPDATA 'TextCaption\log.txt'
+          # stands in for an old version that is still busy
+          $old = Start-Process "$installed\python\pythonw.exe" -ArgumentList '-c','"import time; time.sleep(900)"' -PassThru
+          Start-Sleep 2
+          if (-not (Get-Process -Id $old.Id -ErrorAction SilentlyContinue)) { throw "stand-in old process did not start" }
+          Expand-Archive dist\TextCaption-portable.zip -DestinationPath dl2\TextCaption
+          Start-Process cmd.exe -ArgumentList '/c',"`"$((Resolve-Path dl2\TextCaption).Path)\TextCaption.cmd`"" -Wait
+          Get-Content $log -Encoding utf8 | Select-Object -Last 4
+          if (Get-Process -Id $old.Id -ErrorAction SilentlyContinue) { throw "the running old version was not closed" }
+          if (-not (Select-String -Path $log -Pattern 'closed [1-9][0-9]* running old process' -Quiet)) { throw "closing not logged" }
+          if (Test-Path "$installed.old") { throw "old copy left behind" }
+
+      - name: TextCaption.cmd --uninstall removes the menu
+        shell: pwsh
+        run: |
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\TextCaption'
+          Start-Process cmd.exe -ArgumentList '/c',"`"$installed\TextCaption.cmd`"",'--uninstall' -Wait
+          Start-Sleep 3  # pythonw finishes after cmd returns
+          if (Test-Path 'HKCU:\Software\Classes\SystemFileAssociations\.mp4\shell\TextCaption') { throw "menu not removed" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TextCaption-portable
+          path: dist/TextCaption-portable.zip
+          retention-days: 14
+          compression-level: 0
+
+      - name: Attach the zip to the release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/TextCaption-portable.zip --clobber

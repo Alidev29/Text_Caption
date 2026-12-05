@@ -1,0 +1,62 @@
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from textcaption import cli
+from textcaption.formats import SUPPORTED_EXTS
+from textcaption.shellmenu import BASE, MENU_TITLE, install, menu_entries, uninstall
+
+LAUNCHER = [Path(r"C:\P\python\pythonw.exe"), Path(r"C:\P\app\run.py")]
+
+
+def _values(entries, key, name=""):
+    return [e.value for e in entries if e.key == key and e.name == name]
+
+
+def test_submenu_items_in_order_with_their_output():
+    entries = menu_entries(LAUNCHER)
+    base = BASE.format(ext=".mp4")
+    labels = [e.value for e in entries if e.key.startswith(base + "\\shell\\") and e.name == "MUIVerb"]
+    assert labels == ["كابشن (srt)", "نص للقراءة (md)", "الاثنين"]
+    assert _values(entries, base + r"\shell\2md\command") == [
+        r'"C:\P\python\pythonw.exe" "C:\P\app\run.py" --output md "%1"'
+    ]
+    assert _values(entries, base, "SubCommands") == [""]
+    assert _values(entries, base, "Icon") == [r"C:\P\python\pythonw.exe,0"]
+
+
+def test_menu_covers_every_extension():
+    keys = [e.key for e in menu_entries(LAUNCHER) if e.name == "MUIVerb" and e.value == MENU_TITLE]
+    assert MENU_TITLE == "استخراج النص"
+    assert sorted(keys) == sorted(BASE.format(ext=ext) for ext in SUPPORTED_EXTS)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="non-Windows behaviour")
+def test_install_is_windows_only():
+    with pytest.raises(OSError, match="Windows only"):
+        install(LAUNCHER)
+
+
+def test_cli_install_from_source_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEXTCAPTION_HOME", str(tmp_path))
+    monkeypatch.setattr(cli.paths, "PORTABLE_SCRIPT", None)
+    assert cli.main(["--install"]) == 2
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or not os.environ.get("TEXTCAPTION_REGISTRY_TEST"),
+    reason="writes HKCU; runs on Windows CI only (TEXTCAPTION_REGISTRY_TEST=1)",
+)
+def test_install_uninstall_roundtrip_in_registry():
+    import winreg
+
+    install(LAUNCHER)
+    key = BASE.format(ext=".wav") + r"\shell\3both\command"
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+        assert winreg.QueryValueEx(k, None)[0] == r'"C:\P\python\pythonw.exe" "C:\P\app\run.py" --output both "%1"'
+    uninstall()
+    with pytest.raises(FileNotFoundError):
+        winreg.OpenKey(winreg.HKEY_CURRENT_USER, BASE.format(ext=".wav"))
+    uninstall()  # second uninstall is a no-op
