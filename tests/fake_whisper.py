@@ -3,7 +3,8 @@
 Env: FAKE_WHISPER_JSON  file copied to <-of>.json
      FAKE_WHISPER_CPU_JSON  copied instead of FAKE_WHISPER_JSON when -ng is given
      FAKE_WHISPER_FAIL  "1": always fail, "gpu": fail unless -ng is given,
-                        "gpu-mid": unless -ng is given, print FAKE_WHISPER_HEARD words, then fail
+                        "gpu-mid": unless -ng is given, print the detected language (with -l auto),
+                        FAKE_WHISPER_GPU_PERCENT progress (if set) and FAKE_WHISPER_HEARD words, then fail
      FAKE_WHISPER_WAV_LOG   each call appends the length of its -f WAV (seconds) here
      FAKE_WHISPER_LOG   each call's argv is appended here as one JSON line
      FAKE_WHISPER_SLEEP seconds to wait before finishing
@@ -42,6 +43,11 @@ if not gpu and os.environ.get("FAKE_WHISPER_CPU_JSON"):
     json_path = os.environ["FAKE_WHISPER_CPU_JSON"]
 fail = os.environ.get("FAKE_WHISPER_FAIL", "")
 if fail == "gpu-mid" and gpu:
+    if args[args.index("-l") + 1] == "auto":
+        print("whisper_full_with_state: auto-detected language: ar (p = 0.970000)", file=sys.stderr, flush=True)
+    if os.environ.get("FAKE_WHISPER_GPU_PERCENT"):
+        print(f"whisper_print_progress_callback: progress = {os.environ['FAKE_WHISPER_GPU_PERCENT']}%",
+              file=sys.stderr, flush=True)
     print_words(json_path, int(os.environ["FAKE_WHISPER_HEARD"]))
     print("ggml_vulkan: device lost", file=sys.stderr)
     sys.exit(1)

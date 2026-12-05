@@ -11,7 +11,7 @@ from textcaption.gpustate import gpu_allowed
 from textcaption.outputs import CannotWrite
 from textcaption.tools import Tools, ToolMissing
 from textcaption.transcribe import MODEL, PROMPT, VAD, NoSpeech, arabic_reason, transcribe_file
-from textcaption.whisper import WhisperFailed
+from textcaption.whisper import Stopped, WhisperFailed
 
 DATA = Path(__file__).parent / "data"
 
@@ -124,19 +124,50 @@ def test_gpu_failure_midway_keeps_what_was_heard_and_does_only_the_rest_on_cpu(
 
 
 @pytest.mark.ffmpeg
-def test_progress_carries_on_after_a_midway_failure(clip, tools, models, home, work, gpu_fails_midway, monkeypatch):
-    monkeypatch.setenv("FAKE_WHISPER_PROGRESS", "1")  # the CPU's 25..100 % of the last two thirds
+def test_progress_after_a_midway_failure_goes_on_from_the_graphics_chips_percent(
+        clip, tools, models, home, work, gpu_fails_midway, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_PROGRESS", "1")
+    monkeypatch.setenv("FAKE_WHISPER_GPU_PERCENT", "30")  # whisper's own percent, not the cut's share
     seen = []
     transcribe_file(clip, ("srt",), tools, models, home, work, on_progress=seen.append)
-    assert seen == [49, 66, 83, 100]  # 33 % was done on the graphics chip
+    assert seen == [30, 47, 65, 82, 100]
+
+
+@pytest.mark.ffmpeg
+def test_the_rest_keeps_the_language_heard_at_the_start(clip, tools, models, home, work, log, gpu_fails_midway):
+    transcribe_file(clip, ("srt",), tools, models, home, work)
+    gpu_call, cpu_call = _calls(log)
+    assert gpu_call[gpu_call.index("-l") + 1] == "auto"
+    assert cpu_call[cpu_call.index("-l") + 1] == "ar"  # not guessed again from the middle of the file
+
+
+@pytest.mark.ffmpeg
+def test_punctuation_at_the_cut_joins_the_word_before_it(clip, tools, models, home, work, gpu_fails_midway,
+                                                         monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_CPU_JSON", str(DATA / "whisper_cpu_rest_punct.json"))
+    out = transcribe_file(clip, ("srt",), tools, models, home, work)
+    assert "واحد اثنين، ثلاثة" in out["srt"].read_text("utf-8")
+
+
+@pytest.mark.ffmpeg
+def test_stop_during_the_rest_stops_and_does_not_blame_the_graphics_chip(
+        clip, tools, models, home, work, gpu_fails_midway, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_SLEEP", "20")
+    fell_back = []
+    with pytest.raises(Stopped):
+        transcribe_file(clip, ("srt",), tools, models, home, work, on_cpu_fallback=lambda: fell_back.append(1),
+                        should_stop=lambda: bool(fell_back))  # the owner presses إيقاف during the CPU part
+    assert gpu_allowed(home)
 
 
 @pytest.mark.ffmpeg
 def test_failure_near_the_end_needs_no_cpu_run(clip, tools, models, home, work, log, gpu_fails_midway, monkeypatch):
     monkeypatch.setenv("FAKE_WHISPER_HEARD", "4")  # all words heard, to 2.4 s of 3 s: too little left
-    out = transcribe_file(clip, ("srt",), tools, models, home, work)
+    fell_back = []
+    out = transcribe_file(clip, ("srt",), tools, models, home, work, on_cpu_fallback=lambda: fell_back.append(1))
     assert ["-ng" in c for c in _calls(log)] == [False]
     assert "واحد اثنين ثلاثة أربعة" in out["srt"].read_text("utf-8")
+    assert not fell_back  # no "going on with the CPU" toast when the CPU is not used
     assert gpu_allowed(home)  # nothing proves it was the graphics chip
 
 

@@ -22,7 +22,6 @@ from textcaption.script import ScriptUnreadable
 from textcaption.tools import ToolMissing, Tools
 from textcaption.whisper import RunResult, Settings, Stopped, WhisperFailed, run
 from textcaption.whisperjson import Transcript, parse_segments
-from textcaption.words import Word
 
 log = logging.getLogger(__name__)
 
@@ -56,28 +55,40 @@ def heard_words(tools: Tools, settings: Settings, wav: Path, work: Path, home: P
     try:
         return run(tools.whisper_cli, settings, wav, work, on_progress=on_progress, should_stop=should_stop)
     except WhisperFailed as exc:
-        log.warning("graphics chip failed after %d live segments, going on with the CPU: %s", len(exc.heard), exc)
-        gpu_error, heard = str(exc), exc.heard
+        log.warning("graphics chip failed after %d live segments: %s", len(exc.heard), exc)
+        failed = exc
+    if not failed.heard:  # nothing heard yet: the whole file on the CPU
         on_cpu_fallback()
+        result = _cpu_run(tools, settings, wav, work, on_progress, should_stop)
+        gpustate.remember_failure(home, str(failed))  # only now is it clear the graphics chip was the problem
+        result.graphics_failed = True
+        return result
     # Keep what the graphics chip heard; the CPU starts where its last word ended.
-    cut = max((seg["offsets"]["to"] for seg in heard), default=0) / 1000
-    before = parse_segments(heard).words
-    total = wav_seconds(wav)
-    if heard and total - cut < MIN_REST_SECONDS:  # it failed at the very end: nothing worth a CPU run
-        log.info("graphics chip failed %.1f s before the end; keeping what it heard", total - cut)
-        return RunResult(Transcript("", before), time.perf_counter() - t0, "gpu", graphics_failed=True)
-    rest = cut_wav(wav, work / "rest.wav", cut) if heard else wav
-    done = int(cut / total * 100) if total > 0 else 0
+    cut_ms = max(seg["offsets"]["to"] for seg in failed.heard)
+    cut = cut_ms / 1000
+    if wav_seconds(wav) - cut < MIN_REST_SECONDS:  # it failed at the very end: nothing worth a CPU run
+        log.info("graphics chip failed %.1f s before the end; keeping what it heard", wav_seconds(wav) - cut)
+        return RunResult(parse_segments(failed.heard, failed.language or ""), time.perf_counter() - t0, "gpu",
+                         graphics_failed=True)
+    on_cpu_fallback()
+    # The language whisper detected from the start of the file, not guessed again from the middle.
+    if settings.language == "auto" and failed.language:
+        settings = replace(settings, language=failed.language)
+    done = failed.percent or 0  # whisper's own percent, so progress carries on from the same number
 
-    def rest_progress(percent: int) -> None:  # the CPU's 0-100 % covers only the part after the cut
+    def rest_progress(percent: int) -> None:  # the CPU's 0-100 % covers only the rest
         on_progress(done + (100 - done) * percent // 100)
 
-    result = _cpu_run(tools, settings, rest, work, rest_progress, should_stop)
-    gpustate.remember_failure(home, gpu_error)  # only now is it clear the graphics chip was the problem
-    after = [Word(w.start + cut, w.end + cut, w.text) for w in result.transcript.words]
-    log.info("resumed on the CPU at %.1f s: %d words before, %d after", cut, len(before), len(after))
+    result = _cpu_run(tools, settings, cut_wav(wav, work / "rest.wav", cut), work, rest_progress, should_stop)
+    gpustate.remember_failure(home, str(failed))
+    # Both parts' words in one list, the rest's times moved back by the cut, then read together
+    # (punctuation at the start of the rest joins the word before it).
+    after = [{"text": seg["text"], "offsets": {"from": seg["offsets"]["from"] + cut_ms,
+                                               "to": seg["offsets"]["to"] + cut_ms}} for seg in result.heard]
+    words = parse_segments(failed.heard + after, result.transcript.language).words
+    log.info("went on with the CPU at %.1f s: %d live segments before, %d after", cut, len(failed.heard), len(after))
     # Whisper's own timings cover only the CPU part, so the whole wall time is counted instead.
-    return RunResult(Transcript(result.transcript.language, before + after), time.perf_counter() - t0,
+    return RunResult(Transcript(result.transcript.language, words), time.perf_counter() - t0,
                      result.device, graphics_failed=True)
 
 

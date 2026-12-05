@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from textcaption.whisper import (Settings, Stopped, WhisperFailed, command, default_threads, progress_from_line,
-                                 device_from_log, run, segment_from_line, timings)
+                                 device_from_log, language_from_log, run, segment_from_line, timings)
 from textcaption.whisperjson import parse_segments
 
 S = Settings(Path("m.bin"), gpu=True, vad_model=Path("v.bin"))
@@ -205,3 +205,18 @@ def test_failure_message_leaves_out_the_words(fake_whisper, tmp_path, monkeypatc
     with pytest.raises(WhisperFailed) as err:
         run(fake_whisper, S, tmp_path / "a.wav", tmp_path)
     assert "device lost" in str(err.value) and "-->" not in str(err.value)
+
+
+def test_language_from_log():
+    assert language_from_log("whisper_full_with_state: auto-detected language: ar (p = 0.97)\n") == "ar"
+    assert language_from_log("nothing here") is None
+
+
+def test_failed_run_keeps_the_language_and_the_last_percent(fake_whisper, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_WHISPER_JSON", str(Path(__file__).parent / "data" / "whisper_gpu_part.json"))
+    monkeypatch.setenv("FAKE_WHISPER_FAIL", "gpu-mid")
+    monkeypatch.setenv("FAKE_WHISPER_HEARD", "2")
+    monkeypatch.setenv("FAKE_WHISPER_GPU_PERCENT", "30")
+    with pytest.raises(WhisperFailed) as err:
+        run(fake_whisper, S, tmp_path / "a.wav", tmp_path)
+    assert err.value.language == "ar" and err.value.percent == 30

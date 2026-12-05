@@ -37,13 +37,14 @@ def to_wav(ffmpeg: str, src: Path, dst: Path) -> float:
     return wav_seconds(dst)
 
 
+CUT_CHUNK_FRAMES = 1 << 20  # about a minute of 16 kHz audio at a time, not hours in memory
+
+
 def cut_wav(src: Path, dst: Path, start: float) -> Path:
     """dst = src from `start` seconds to the end (empty if start is past the end)."""
-    with wave.open(str(src)) as w:
+    with wave.open(str(src)) as w, wave.open(str(dst), "wb") as out:
+        out.setparams(w.getparams())
         w.setpos(min(w.getnframes(), int(start * w.getframerate())))
-        frames = w.readframes(w.getnframes())  # whatever is left after setpos
-        params = w.getparams()
-    with wave.open(str(dst), "wb") as out:
-        out.setparams(params)
-        out.writeframes(frames)
+        while chunk := w.readframes(CUT_CHUNK_FRAMES):
+            out.writeframes(chunk)
     return dst

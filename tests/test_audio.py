@@ -60,3 +60,12 @@ def test_cut_wav_keeps_the_audio_after_a_point(ffmpeg, tmp_path):
     rest = cut_wav(wav, tmp_path / "rest.wav", 1.25)
     assert abs(wav_seconds(rest) - 0.75) < 0.01
     assert wav_seconds(cut_wav(wav, tmp_path / "none.wav", 5.0)) == 0
+
+
+def test_cut_wav_copies_in_pieces(ffmpeg, tmp_path, monkeypatch):
+    from textcaption import audio
+    monkeypatch.setattr(audio, "CUT_CHUNK_FRAMES", 1000)  # a few pieces for a short file
+    wav = make_media(ffmpeg, tmp_path / "x.wav", *SINE, "-ar", "16000", "-ac", "1")
+    rest = cut_wav(wav, tmp_path / "rest.wav", 0.5)
+    assert rest.read_bytes()[-32000:] == wav.read_bytes()[-32000:]  # the last second, byte for byte
+    assert abs(wav_seconds(rest) - 1.5) < 0.01
