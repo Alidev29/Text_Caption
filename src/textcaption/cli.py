@@ -403,7 +403,8 @@ def _main(argv: list[str]) -> int:
 
 def _natural(path: Path) -> list:
     """Explorer's name order: "درس 2" before "درس 10"."""
-    return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", path.name)]
+    # re.split with a group puts the digit runs at the odd positions ("²" is no digit run)
+    return [int(part) if i % 2 else part.lower() for i, part in enumerate(re.split(r"(\d+)", path.name))]
 
 
 def _hidden(path: Path) -> bool:
