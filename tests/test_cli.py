@@ -16,7 +16,10 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("TEXTCAPTION_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(cli.paths, "PORTABLE_SCRIPT", None)
     toasts = []
-    monkeypatch.setattr(notify, "notify", lambda title, message, tag=None: toasts.append((message, tag)))
+    opened = []
+    monkeypatch.setattr(notify, "notify", lambda title, message, tag=None, open_folder=None:
+                        (toasts.append((message, tag)), opened.append(open_folder)))
+    monkeypatch.setattr(cli, "_opened", opened, raising=False)  # read by the tests below
     return tmp_path, toasts
 
 
@@ -196,3 +199,16 @@ def test_script_flag_rejects_a_wrong_selection(env):
     assert cli.main(["--script", str(tmp / "a.mp4"), str(tmp / "b.mp4")]) == 1
     assert toasts == [("حدد ملف فيديو أو صوت واحد وملف سكربت txt واحد", None)]
     assert not list((tmp / "home" / "jobs").glob("*.json")) if (tmp / "home" / "jobs").exists() else True
+
+
+@pytest.mark.ffmpeg
+def test_done_toast_opens_the_folder_of_the_file(app):
+    tmp, toasts, clip = app
+    assert cli.main([str(clip)]) == 0
+    assert cli._opened[-1] == clip.parent
+
+
+def test_failure_toast_opens_nothing(env):
+    tmp, toasts = env
+    assert cli.main([str(tmp / "nothing.mp3")]) == 1
+    assert cli._opened[-1] is None

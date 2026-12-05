@@ -342,5 +342,6 @@ def _run_queue(jobs: list[Job], rejected: list[tuple[str, str]]) -> int:
         report = WorkerReport(ran=bool(rejected))
     report.failed = rejected + report.failed
     if report.ran:
-        notify.notify(*notify.summary(report))
+        folder = notify.done_folder(report.done[-1]) if report.done else None
+        notify.notify(*notify.summary(report), open_folder=folder)  # a click opens the last file's folder
     return 1 if report.failed else 0

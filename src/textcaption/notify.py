@@ -11,8 +11,9 @@ log = logging.getLogger(__name__)
 TITLE = "استخراج النص"
 
 
-def notify(title: str, message: str, tag: str | None = None) -> None:
-    """A toast with a tag replaces the previous toast with the same tag (used for progress)."""
+def notify(title: str, message: str, tag: str | None = None, open_folder: PurePath | None = None) -> None:
+    """A toast with a tag replaces the previous toast with the same tag (used for progress).
+    open_folder: clicking the toast opens this folder in Explorer (works after the app exits)."""
     log.info("toast: %s | %s%s", title, message.replace("\n", " / "), f" (tag={tag})" if tag else "")
     if sys.platform != "win32":
         return
@@ -23,9 +24,16 @@ def notify(title: str, message: str, tag: str | None = None) -> None:
         toast.text_fields = [title, message]
         if tag:
             toast.tag, toast.group = tag, "TextCaption"
+        if open_folder is not None:
+            toast.launch_action = open_folder.as_uri()  # "file:///C:/…" opens Explorer there
         WindowsToaster("TextCaption").show_toast(toast)
     except Exception:  # noqa: BLE001 - feedback is best effort
         log.exception("toast failed")
+
+
+def done_folder(entry: str) -> PurePath:
+    """Folder of a WorkerReport.done entry (a path, maybe followed by " و .md")."""
+    return PureWindowsPath(entry).parent if "\\" in entry else PurePath(entry).parent
 
 
 def _name(path: str) -> str:
