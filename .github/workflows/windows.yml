@@ -95,7 +95,10 @@ jobs:
           if ($cmd -notlike "*$installed\python\pythonw.exe*--output both*") { throw "menu points to the wrong place" }
           $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\SendTo\كابشن من سكربت.lnk'
           if (-not (Test-Path $lnk)) { throw "no Send to item" }
-          $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+          # WScript.Shell can't open a .lnk with an Arabic name (it returns an empty one): read a copy
+          $copy = Join-Path $env:TEMP 'sendto-check.lnk'
+          Copy-Item -LiteralPath $lnk $copy -Force
+          $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($copy)
           Write-Host "send to: $($sc.TargetPath) $($sc.Arguments)"
           if ($sc.TargetPath -ne "$installed\python\pythonw.exe" -or $sc.Arguments -notlike "*run.py*--script") { throw "Send to item points to the wrong place" }
 
