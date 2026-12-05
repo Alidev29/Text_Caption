@@ -258,3 +258,40 @@ def test_a_folder_with_nothing_new_says_so(env):
     (folder / "a.txt").write_text("x", encoding="utf-8")
     assert cli.main(["--output", "both", str(folder)]) == 0
     assert toasts == [("ما فيه ملفات جديدة في المجلد", None)]
+
+
+def test_stop_when_nothing_runs_says_so(env):
+    tmp, toasts = env
+    assert cli.main(["--stop"]) == 0
+    assert toasts == [("ما فيه شغل الحين", None)]
+    assert not (tmp / "home" / "stop").exists()
+
+
+def test_stop_while_working_leaves_the_stop_file(env):
+    from filelock import FileLock
+    tmp, toasts = env
+    (tmp / "home").mkdir(exist_ok=True)
+    lock = FileLock(str(tmp / "home" / "worker.lock"))
+    lock.acquire()
+    try:
+        assert cli.main(["--stop"]) == 0
+    finally:
+        lock.release()
+    assert (tmp / "home" / "stop").exists() and toasts == [("جارٍ الإيقاف…", None)]
+
+
+@pytest.mark.ffmpeg
+def test_stop_cancels_the_files_still_waiting(app, ffmpeg, monkeypatch):
+    tmp, toasts, clip = app
+    second = make_media(ffmpeg, clip.parent / "درس 2.mp3", "-f", "lavfi", "-i", "sine=duration=2")
+    real = cli.transcribe_file
+
+    def first_then_stop(*a, **kw):
+        out = real(*a, **kw)
+        (tmp / "home" / "stop").write_text("")  # the owner chose إيقاف while file 1 ran
+        return out
+    monkeypatch.setattr(cli, "transcribe_file", first_then_stop)
+    cli.main(["--output", "srt", str(clip), str(second)])
+    assert clip.with_suffix(".srt").exists() and not second.with_suffix(".srt").exists()
+    assert toasts[-1] == ("تم الإيقاف (تم 1 ملف قبله)", None)
+    assert not (tmp / "home" / "stop").exists()

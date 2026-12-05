@@ -19,7 +19,7 @@ def test_submenu_items_in_order_with_their_output():
     entries = menu_entries(LAUNCHER)
     base = BASE.format(ext=".mp4")
     labels = [e.value for e in entries if e.key.startswith(base + "\\shell\\") and e.name == "MUIVerb"]
-    assert labels == ["كابشن (srt)", "نص للقراءة (md)", "الاثنين", "الإعدادات"]
+    assert labels == ["كابشن (srt)", "نص للقراءة (md)", "الاثنين", "الإعدادات", "إيقاف"]
     assert _values(entries, base + r"\shell\4settings\command") == [
         r'"C:\P\python\pythonw.exe" "C:\P\app\run.py" --settings'
     ]
@@ -69,7 +69,16 @@ def test_folders_get_the_same_three_choices():
     entries = menu_entries(LAUNCHER)
     labels = [e.value for e in entries if e.key.startswith(FOLDER_BASE + "\\shell\\") and e.name == "MUIVerb"]
     assert FOLDER_BASE == r"Software\Classes\Directory\shell\TextCaption"
-    assert labels == ["كابشن (srt)", "نص للقراءة (md)", "الاثنين"]
+    assert labels == ["كابشن (srt)", "نص للقراءة (md)", "الاثنين", "إيقاف"]
     assert _values(entries, FOLDER_BASE + r"\shell\1srt\command") == [
         r'"C:\P\python\pythonw.exe" "C:\P\app\run.py" --output srt "%1"'
     ]
+
+
+def test_stop_item_at_the_end_of_both_menus():
+    entries = menu_entries(LAUNCHER)
+    for base in (BASE.format(ext=".mp4"), FOLDER_BASE):
+        labels = [e.value for e in entries if e.key.startswith(base + "\\shell\\") and e.name == "MUIVerb"]
+        assert labels[-1] == "إيقاف"
+        stop = [e.value for e in entries if e.key.startswith(base + "\\shell\\") and e.key.endswith("stop\\command")]
+        assert stop == [r'"C:\P\python\pythonw.exe" "C:\P\app\run.py" --stop']

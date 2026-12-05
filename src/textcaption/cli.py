@@ -19,11 +19,14 @@ from textcaption.tools import find_tools
 from textcaption.script import WrongSelection, pick_pair
 from textcaption.scriptjob import caption_from_script
 from textcaption.transcribe import arabic_reason, transcribe_file
+from textcaption.whisper import Stopped
 
 log = logging.getLogger("textcaption")
 
 PROGRESS_TAG = "progress"  # progress toasts share this tag, so each one replaces the last
 PROGRESS_STEP = 10  # percent between progress toasts
+STOP_FILE = "stop"  # left by --stop (menu إيقاف) while the worker runs
+STOPPED = "أوقفته"  # reason recorded for files the owner stopped
 # --output value → which files to write
 KINDS = {"srt": ("srt",), "md": ("md",), "both": ("srt", "md")}
 
@@ -58,6 +61,7 @@ def _parse(argv):
     g.add_argument("--setup", action="store_true")  # TextCaption.cmd double-click: install with a window
     g.add_argument("--script", action="store_true")  # Send to "كابشن من سكربت": a media file + its .txt
     g.add_argument("--settings", action="store_true")  # menu "الإعدادات": open settings.txt
+    g.add_argument("--stop", action="store_true")  # menu "إيقاف": stop the current and waiting files
     p.add_argument("paths", nargs="*")
     return p.parse_args(argv)
 
@@ -235,6 +239,8 @@ def _handle(job: Job) -> str:
     Returns what the final toast shows: the file written ("<name>.srt", or "<name>.srt و .md")."""
     t0 = time.perf_counter()
     src = Path(job.path)
+    if _stop_requested():
+        raise RuntimeError(STOPPED)
     if job.output == "script":
         return _handle_script(job, src, t0)
     _progress(f"جارٍ استخراج النص: {src.name}")
@@ -244,7 +250,10 @@ def _handle(job: Job) -> str:
             app_home() / "tmp" / uuid.uuid4().hex,
             on_progress=_progress_toasts(src.name, _progress),
             on_cpu_fallback=lambda: _progress("كرت الشاشة ما اشتغل، أكمل على المعالج (أبطأ)"),
-            prefs=prefs.load(app_home()))  # read for every file: a change applies to the next one
+            prefs=prefs.load(app_home()),  # read for every file: a change applies to the next one
+            should_stop=_stop_requested)
+    except Stopped:
+        raise RuntimeError(STOPPED)
     except Exception as exc:
         log.exception("failed %s (output=%s)", job.path, job.output)
         raise RuntimeError(arabic_reason(exc)) from exc
@@ -262,12 +271,34 @@ def _handle_script(job: Job, src: Path, t0: float) -> str:
             app_home() / "tmp" / uuid.uuid4().hex,
             on_progress=_progress_toasts(src.name, _progress),
             on_cpu_fallback=lambda: _progress("كرت الشاشة ما اشتغل، أكمل على المعالج (أبطأ)"),
-            prefs=prefs.load(app_home()))
+            prefs=prefs.load(app_home()),
+            should_stop=_stop_requested)
+    except Stopped:
+        raise RuntimeError(STOPPED)
     except Exception as exc:
         log.exception("failed %s (script=%s)", job.path, job.script)
         raise RuntimeError(arabic_reason(exc)) from exc
     log.info("done %s -> %s (%.1fs)", job.path, [p.name for p in written], time.perf_counter() - t0)
     return str(written[0])
+
+
+def _stop_requested() -> bool:
+    return (app_home() / STOP_FILE).exists()
+
+
+def _request_stop() -> int:
+    """Menu إيقاف: leave the stop file, but only while files are being worked on."""
+    from filelock import FileLock, Timeout
+    lock = FileLock(str(app_home() / "worker.lock"))
+    try:
+        lock.acquire(timeout=0)  # free: nothing is running
+    except Timeout:
+        (app_home() / STOP_FILE).write_text("", encoding="utf-8")
+        notify.notify(notify.TITLE, "جارٍ الإيقاف…")
+        return 0
+    lock.release()
+    notify.notify(notify.TITLE, "ما فيه شغل الحين")
+    return 0
 
 
 def _open_in_notepad(path: Path) -> None:
@@ -279,6 +310,7 @@ def _on_worker_start() -> None:
     # Only the worker holding the lock uses tmp/, so anything there was left by a killed job
     # (an update closes a running copy, logoff, power loss): a WAV of up to ~115 MB per hour.
     shutil.rmtree(app_home() / "tmp", ignore_errors=True)
+    (app_home() / STOP_FILE).unlink(missing_ok=True)  # left over from a stop that came too late
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -302,6 +334,8 @@ def _main(argv: list[str]) -> int:
         return _shell(args.install)
     if args.setup:
         return _self_install(console=True)
+    if args.stop:
+        return _request_stop()
     if args.settings:
         _open_in_notepad(prefs.ensure_file(app_home()))
         return 0
@@ -357,6 +391,7 @@ def _run_queue(jobs: list[Job], rejected: list[tuple[str, str]]) -> int:
         home,
         _handle,
         on_start=_on_worker_start,
+        on_finish=lambda: (home / STOP_FILE).unlink(missing_ok=True),
         owned=owned,
     )
     for path, reason in report.failed:
@@ -370,5 +405,9 @@ def _run_queue(jobs: list[Job], rejected: list[tuple[str, str]]) -> int:
     report.failed = rejected + report.failed
     if report.ran:
         folder = notify.done_folder(report.done[-1]) if report.done else None
-        notify.notify(*notify.summary(report), open_folder=folder)  # a click opens the last file's folder
+        if any(reason == STOPPED for _, reason in report.failed):
+            done = f" (تم {len(report.done)} ملف قبله)" if report.done else ""
+            notify.notify(notify.TITLE, f"تم الإيقاف{done}", open_folder=folder)
+        else:
+            notify.notify(*notify.summary(report), open_folder=folder)  # a click opens the last file's folder
     return 1 if report.failed else 0

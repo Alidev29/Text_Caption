@@ -33,12 +33,16 @@ def menu_entries(launcher: Path | list[Path]) -> list[RegValue]:
     for ext in sorted(SUPPORTED_EXTS):
         base = BASE.format(ext=ext)
         entries += _submenu(base, exe, prefix)
-        settings = f"{base}\\shell\\{len(ITEMS) + 1}settings"  # last: opens settings.txt
-        entries += [
-            RegValue(settings, "MUIVerb", "الإعدادات"),
-            RegValue(settings + "\\command", "", f"{prefix} --settings"),
-        ]
-    return entries + _submenu(FOLDER_BASE, exe, prefix)  # "%1" is then the folder
+        entries += _command_item(base, len(ITEMS) + 1, "settings", "الإعدادات", f"{prefix} --settings")
+        entries += _command_item(base, len(ITEMS) + 2, "stop", "إيقاف", f"{prefix} --stop")
+    entries += _submenu(FOLDER_BASE, exe, prefix)  # "%1" is then the folder
+    entries += _command_item(FOLDER_BASE, len(ITEMS) + 1, "stop", "إيقاف", f"{prefix} --stop")
+    return entries
+
+
+def _command_item(base: str, number: int, key: str, label: str, command: str) -> list[RegValue]:
+    item = f"{base}\\shell\\{number}{key}"  # the number keeps Explorer's order
+    return [RegValue(item, "MUIVerb", label), RegValue(item + "\\command", "", command)]
 
 
 def _submenu(base: str, exe: Path, prefix: str) -> list[RegValue]:

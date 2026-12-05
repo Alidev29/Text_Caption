@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from textcaption.whisper import (Settings, WhisperFailed, command, default_threads, progress_from_line,
+from textcaption.whisper import (Settings, Stopped, WhisperFailed, command, default_threads, progress_from_line,
                                  device_from_log, run, timings)
 
 S = Settings(Path("m.bin"), gpu=True, vad_model=Path("v.bin"))
@@ -139,3 +139,13 @@ def test_language_can_be_fixed():
     assert command(Path("w.exe"), S, Path("a.wav"), Path("o"), 8)[5:7] == ["-l", "auto"]
     cmd = command(Path("w.exe"), replace(S, language="ar"), Path("a.wav"), Path("o"), 8)
     assert cmd[cmd.index("-l") + 1] == "ar"
+
+
+
+def test_stop_closes_whisper_within_about_a_second(fake_whisper, tmp_path, monkeypatch):
+    import time
+    monkeypatch.setenv("FAKE_WHISPER_SLEEP", "20")
+    t0 = time.perf_counter()
+    with pytest.raises(Stopped):
+        run(fake_whisper, S, tmp_path / "a.wav", tmp_path, should_stop=lambda: time.perf_counter() - t0 > 0.5)
+    assert time.perf_counter() - t0 < 5

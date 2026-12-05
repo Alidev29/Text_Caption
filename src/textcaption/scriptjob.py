@@ -43,7 +43,8 @@ def _timing_line(name: str, result: RunResult, audio_seconds: float, share: floa
 
 def caption_from_script(media: Path, script_path: Path, tools: Tools, models: Path, home: Path, work: Path,
                         on_progress: Callable[[int], None] = lambda p: None,
-                        on_cpu_fallback: Callable[[], None] = lambda: None, prefs: Prefs = Prefs()) -> list[Path]:
+                        on_cpu_fallback: Callable[[], None] = lambda: None, prefs: Prefs = Prefs(),
+                        should_stop: Callable[[], bool] | None = None) -> list[Path]:
     """Write <media stem>.srt (or one per model, plus a timing file) and return the files written."""
     present = {name: models / f for name, f in SCRIPT_MODELS.items() if (models / f).is_file()}
     if not present or not (models / VAD).is_file():
@@ -59,7 +60,7 @@ def caption_from_script(media: Path, script_path: Path, tools: Tools, models: Pa
         for name, model in present.items():
             # beam search (whisper-cli's default), no prompt: the script is matched afterwards
             settings = Settings(model, True, models / VAD, language=language, greedy=prefs.fast)
-            result = heard_words(tools, settings, wav, work, home, on_progress, on_cpu_fallback)
+            result = heard_words(tools, settings, wav, work, home, on_progress, on_cpu_fallback, should_stop)
             try:
                 report = align_report(words, result.transcript.words)
             except ScriptMismatch as exc:  # with two models, the other one may still match

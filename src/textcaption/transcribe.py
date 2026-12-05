@@ -18,7 +18,7 @@ from textcaption.outputs import CannotWrite
 from textcaption.prefs import Prefs
 from textcaption.script import ScriptUnreadable
 from textcaption.tools import ToolMissing, Tools
-from textcaption.whisper import RunResult, Settings, WhisperFailed, run
+from textcaption.whisper import RunResult, Settings, Stopped, WhisperFailed, run
 
 log = logging.getLogger(__name__)
 
@@ -38,16 +38,18 @@ class NoSpeech(Exception):
 
 
 def heard_words(tools: Tools, settings: Settings, wav: Path, work: Path, home: Path,
-           on_progress: Callable[[int], None], on_cpu_fallback: Callable[[], None]) -> RunResult:
+           on_progress: Callable[[int], None], on_cpu_fallback: Callable[[], None],
+           should_stop: Callable[[], bool] | None = None) -> RunResult:
     gpu_error = None
     if gpustate.gpu_allowed(home):
         try:
-            return run(tools.whisper_cli, settings, wav, work, on_progress=on_progress)
+            return run(tools.whisper_cli, settings, wav, work, on_progress=on_progress, should_stop=should_stop)
         except WhisperFailed as exc:
             log.warning("graphics chip failed, redoing on the CPU: %s", exc)
             gpu_error = str(exc)
             on_cpu_fallback()
-    result = run(tools.whisper_cli, replace(settings, gpu=False), wav, work, on_progress=on_progress)
+    result = run(tools.whisper_cli, replace(settings, gpu=False), wav, work, on_progress=on_progress,
+                 should_stop=should_stop)
     if gpu_error:  # only now is it clear the graphics chip was the problem
         gpustate.remember_failure(home, gpu_error)
     return result
@@ -55,7 +57,8 @@ def heard_words(tools: Tools, settings: Settings, wav: Path, work: Path, home: P
 
 def transcribe_file(src: Path, kinds: tuple[str, ...], tools: Tools, models: Path, home: Path, work: Path,
                     on_progress: Callable[[int], None] = lambda p: None,
-                    on_cpu_fallback: Callable[[], None] = lambda: None, prefs: Prefs = Prefs()) -> dict[str, Path]:
+                    on_cpu_fallback: Callable[[], None] = lambda: None, prefs: Prefs = Prefs(),
+                    should_stop: Callable[[], bool] | None = None) -> dict[str, Path]:
     """kinds: ("srt",), ("md",) or ("srt", "md"). Returns the files written next to src."""
     for name in (MODEL, VAD):
         if not (models / name).is_file():
@@ -67,7 +70,8 @@ def transcribe_file(src: Path, kinds: tuple[str, ...], tools: Tools, models: Pat
         to_wav(str(tools.ffmpeg), src, wav)
         # beam search (whisper-cli's default), or greedy when the owner chose "fast"
         settings = Settings(models / MODEL, True, models / VAD, PROMPT, greedy=prefs.fast)
-        words = heard_words(tools, settings, wav, work, home, on_progress, on_cpu_fallback).transcript.words
+        words = heard_words(tools, settings, wav, work, home, on_progress, on_cpu_fallback,
+                            should_stop).transcript.words
         if not words:
             raise NoSpeech()
         texts = {}

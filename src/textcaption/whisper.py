@@ -32,6 +32,10 @@ class RunResult:
     total_seconds: float | None = None   # loading + transcription, from the same timings
 
 
+class Stopped(Exception):
+    """The owner chose إيقاف: whisper-cli was closed."""
+
+
 class WhisperFailed(Exception):
     """whisper-cli failed; the message has its exit code and the end of its error output."""
 
@@ -85,10 +89,12 @@ def _creationflags(hidden: bool) -> int:
 
 def run(exe: Path, s: Settings, wav: Path, work: Path, *, hidden: bool = True,
         on_tick: Callable[[float], None] | None = None, tick_seconds: float = 30.0,
-        on_progress: Callable[[int], None] | None = None) -> RunResult:
+        on_progress: Callable[[int], None] | None = None,
+        should_stop: Callable[[], bool] | None = None) -> RunResult:
     """hidden=False shares the caller's console window, so closing it stops whisper-cli too.
     on_tick(elapsed seconds) is called every tick_seconds while whisper-cli runs.
-    on_progress(percent) is called for each progress line whisper-cli prints."""
+    on_progress(percent) is called for each progress line whisper-cli prints.
+    should_stop() is checked every second; when it says yes, whisper-cli is closed (Stopped)."""
     out_prefix = work / "out"
     out_json = out_prefix.with_suffix(".json")
     out_json.unlink(missing_ok=True)  # never read an earlier run's result
@@ -108,13 +114,21 @@ def run(exe: Path, s: Settings, wav: Path, work: Path, *, hidden: bool = True,
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
+    next_tick = tick_seconds
     while True:
         try:
-            proc.wait(timeout=tick_seconds)
+            proc.wait(timeout=min(1.0, tick_seconds))  # wake up every second to check for a stop
             break
-        except subprocess.TimeoutExpired:  # still running: report it, keep waiting
-            if on_tick:
-                on_tick(time.perf_counter() - t0)
+        except subprocess.TimeoutExpired:  # still running
+            elapsed = time.perf_counter() - t0
+            if should_stop and should_stop():
+                proc.kill()
+                proc.wait()
+                reader.join()
+                raise Stopped()
+            if on_tick and elapsed >= next_tick:
+                on_tick(elapsed)
+                next_tick += tick_seconds
     reader.join()  # the rest of the output, after whisper-cli exits
     seconds = time.perf_counter() - t0
     log = "".join(lines)

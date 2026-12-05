@@ -45,3 +45,16 @@ time, without stopping (owner: "ابدا ولا توقف"). Agreed order:
 - Files that already have the chosen output (e.g. `درس 1.srt` for srt) are skipped, so the
   folder can be right-clicked again after adding new lectures without making "(2)" copies.
 - A folder with nothing to do gets a toast: `ما فيه ملفات جديدة في المجلد`.
+
+## 4. Stop (builder's calls)
+
+- A stop button inside the toast needs the toast library's interactive mode, which needs
+  its own registration with Windows and cannot be clicked in CI. Instead: a **إيقاف**
+  item at the end of the right-click menu (files and folders). It stops the file being
+  worked on (whisper-cli is closed within about a second) and cancels the files waiting.
+- Nothing half-written is left: outputs are only written when a file is finished.
+- Toasts: `جارٍ الإيقاف…`, then `تم الإيقاف` (with how many files were already done, if
+  any). When nothing is running: `ما فيه شغل الحين`.
+- How: `--stop` leaves a stop file in the app's data folder only while the worker holds its
+  lock; the worker checks it every second while whisper-cli runs and before each file,
+  and removes it when it finishes.
